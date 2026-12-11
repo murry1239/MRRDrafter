@@ -1,5 +1,5 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal
 chcp 65001 >nul
 
 set "ROOT_DIR=%~dp0"
@@ -7,63 +7,76 @@ if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 
 echo ============================================================
 echo   MRRDrafter 0.1 - Windows One-Click Launcher (Python Only)
-echo   * No Node.js installation required!
 echo ============================================================
-echo Root folder: "%ROOT_DIR%"
+echo Folder: %ROOT_DIR%
 echo.
 
-REM 1. Check Python
-where python >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] Python is not installed or not in PATH.
-    echo Please install Python 3.11+ from https://www.python.org/downloads/
+REM 1. Find working Python (handles Windows Store python stub cleanly)
+set "PY_CMD="
+py -3 --version >nul 2>&1
+if not errorlevel 1 set "PY_CMD=py -3"
+
+if "%PY_CMD%"=="" (
+    python --version >nul 2>&1
+    if not errorlevel 1 set "PY_CMD=python"
+)
+
+if "%PY_CMD%"=="" (
+    echo [ERROR] Python 3.11+ was not found on this PC.
+    echo Please install Python from https://www.python.org/downloads/
+    echo (Be sure to check "Add Python to PATH" during installation.)
+    echo.
     pause
     exit /b 1
 )
 
+echo [1/3] Using Python:
+%PY_CMD% --version
+echo.
+
 REM 2. Create .env from .env.example on first run
 if not exist "%ROOT_DIR%\.env" (
-    echo [1/3] Creating .env from .env.example...
+    echo Creating .env from .env.example...
     copy "%ROOT_DIR%\.env.example" "%ROOT_DIR%\.env" >nul
-    echo       Tip: Add GEMINI_API_KEY inside .env anytime.
-    echo       (Test Mode works even without an API key via Mock fallback.)
 )
 
-REM 3. Set up Backend Python venv and install dependencies if needed
-if not exist "%ROOT_DIR%\backend\.venv\Scripts\python.exe" (
-    echo [2/3] Creating Python virtual environment in backend\.venv...
-    python -m venv "%ROOT_DIR%\backend\.venv"
+REM 3. Create venv & install requirements if uvicorn is not yet installed
+set "VENV_PY=%ROOT_DIR%\backend\.venv\Scripts\python.exe"
+set "VENV_UVICORN=%ROOT_DIR%\backend\.venv\Scripts\uvicorn.exe"
+
+if not exist "%VENV_PY%" (
+    echo [2/3] Creating virtual environment in backend\.venv...
+    %PY_CMD% -m venv "%ROOT_DIR%\backend\.venv"
     if errorlevel 1 (
-        echo [ERROR] Failed to create Python venv.
+        echo [ERROR] Failed to create Python virtual environment.
+        echo.
         pause
         exit /b 1
     )
-    echo       Installing Python packages (first run only, ~1-2 min)...
-    "%ROOT_DIR%\backend\.venv\Scripts\pip.exe" install --upgrade pip
-    "%ROOT_DIR%\backend\.venv\Scripts\pip.exe" install -r "%ROOT_DIR%\backend\requirements.txt"
+)
+
+if not exist "%VENV_UVICORN%" (
+    echo [2/3] Installing Python packages (first run only, ~1-2 min)...
+    "%VENV_PY%" -m pip install --upgrade pip
+    "%VENV_PY%" -m pip install -r "%ROOT_DIR%\backend\requirements.txt"
     if errorlevel 1 (
         echo [ERROR] Failed to install Python packages.
+        echo Check your internet connection or proxy settings and try again.
+        echo.
         pause
         exit /b 1
     )
 ) else (
-    echo [2/3] Python virtual environment ready.
+    echo [2/3] Python environment is ready.
 )
 
-REM 4. Start unified FastAPI server (API + Web UI on port 8000)
-echo [3/3] Starting MRRDrafter server on http://localhost:8000 ...
-start "MRRDrafter 0.1 Server (8000)" cmd /k "cd /d ""%ROOT_DIR%\backend"" && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
+echo.
+echo [3/3] Starting MRRDrafter 0.1 server...
+echo       Browser will open automatically at http://127.0.0.1:8000
+echo.
+
+"%VENV_PY%" "%ROOT_DIR%\backend\launch.py"
 
 echo.
-echo Waiting 3 seconds for server to initialize, then opening browser...
-timeout /t 3 /nobreak >nul
-start "" "http://localhost:8000"
-
-echo.
-echo ============================================================
-echo   MRRDrafter 0.1 is running!
-echo   Web UI : http://localhost:8000
-echo   API Doc: http://localhost:8000/docs
-echo   Close the server window when you are done.
-echo ============================================================
+echo [INFO] MRRDrafter server stopped.
 pause
