@@ -30,21 +30,18 @@ class ApprovalPayload(BaseModel):
 
 @router.get("/system-status")
 async def get_system_status() -> dict:
+    from app.storage.ai_settings import resolve_effective_llm_config
+
     cfg = get_settings()
+    eff_provider, eff_model, eff_key, eff_source = resolve_effective_llm_config(cfg)
+    has_key = bool(eff_key)
     return {
         "app": "MRRDrafter_0.1",
-        "configured_llm_provider": cfg.llm_provider,
-        "configured_llm_model": (
-            cfg.gemini_model
-            if cfg.llm_provider == "gemini"
-            else cfg.openai_model
-            if cfg.llm_provider == "openai"
-            else cfg.anthropic_model
-            if cfg.llm_provider == "anthropic"
-            else "mock"
-        ),
-        "has_active_api_key": cfg.has_active_llm_key(),
-        "effective_mode": cfg.llm_provider if cfg.has_active_llm_key() else "mock_fallback",
+        "configured_llm_provider": eff_provider,
+        "configured_llm_model": eff_model,
+        "has_active_api_key": has_key,
+        "key_source": eff_source,
+        "effective_mode": eff_provider if (has_key or eff_provider == "mock") else "mock_fallback",
         "pubmed_email_configured": bool(cfg.ncbi_email),
         "custom_mrr_template_active": bool(cfg.custom_mrr_template_path.strip()),
     }

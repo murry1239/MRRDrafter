@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes_cases import router as cases_router
 from app.api.routes_export import router as export_router
 from app.api.routes_pubmed import router as pubmed_router
+from app.api.routes_settings import router as settings_router
 from app.config import get_settings
 
 
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(cases_router)
     app.include_router(pubmed_router)
     app.include_router(export_router)
+    app.include_router(settings_router)
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:

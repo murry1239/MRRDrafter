@@ -383,3 +383,34 @@ def test_fastapi_end_to_end_test_mode_api():
     # Cleanup test case
     del_resp = client.delete(f"/api/cases/{case_id}")
     assert del_resp.status_code == 200
+
+
+def test_ai_settings_api_and_key_links():
+    app = create_app()
+    client = TestClient(app)
+
+    r_get = client.get("/api/settings/ai")
+    assert r_get.status_code == 200
+    body = r_get.json()
+    providers = {p["id"]: p for p in body["providers"]}
+    assert "aistudio.google.com/api-keys" in providers["gemini"]["key_url"]
+    assert "platform.openai.com/api-keys" in providers["openai"]["key_url"]
+    assert "console.anthropic.com/settings/keys" in providers["anthropic"]["key_url"]
+
+    # Save a temporary key and verify masking (raw key never echoed)
+    r_put = client.put(
+        "/api/settings/ai",
+        json={"active_provider": "openai", "model": "gpt-4o-mini", "api_key": "sk-test-1234567890abcd"},
+    )
+    assert r_put.status_code == 200
+    updated = r_put.json()
+    assert updated["active_provider"] == "openai"
+    assert updated["has_active_key"] is True
+    openai_p = next(p for p in updated["providers"] if p["id"] == "openai")
+    assert openai_p["key_preview"] == "sk-t...abcd"
+    assert "1234567890" not in str(updated)
+
+    # Clear key and restore default gemini provider
+    client.put("/api/settings/ai", json={"active_provider": "openai", "clear_api_key": True})
+    client.put("/api/settings/ai", json={"active_provider": "gemini", "model": "gemini-2.5-flash"})
+

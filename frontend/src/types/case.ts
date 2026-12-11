@@ -368,7 +368,41 @@ export interface SystemStatus {
   configured_llm_provider: string;
   configured_llm_model: string;
   has_active_api_key: boolean;
+  key_source?: 'ui' | 'env' | 'none';
   effective_mode: string;
   pubmed_email_configured: boolean;
   custom_mrr_template_active: boolean;
+}
+
+export type AIProviderId = 'gemini' | 'openai' | 'anthropic' | 'mock';
+
+export interface AIProviderOption {
+  id: AIProviderId;
+  name: string;
+  label: string;
+  badge: string;
+  key_url: string;
+  key_url_label: string;
+  default_model: string;
+  selected_model: string;
+  suggested_models: string[];
+  help_text: string;
+  has_key: boolean;
+  key_source: 'ui' | 'env' | 'none';
+  key_preview: string;
+}
+
+export interface AISettingsResponse {
+  active_provider: AIProviderId;
+  active_model: string;
+  has_active_key: boolean;
+  active_key_source: 'ui' | 'env' | 'none';
+  providers: AIProviderOption[];
+}
+
+export interface AIConnectionTestResponse {
+  ok: boolean;
+  provider: AIProviderId;
+  model: string;
+  message: string;
 }

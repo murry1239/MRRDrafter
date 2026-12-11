@@ -1,4 +1,11 @@
-import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
+import type {
+  AIConnectionTestResponse,
+  AIProviderId,
+  AISettingsResponse,
+  CaseRecord,
+  ExportValidationResult,
+  SystemStatus,
+} from '../types/case';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -20,6 +27,50 @@ export const api = {
   async getSystemStatus(): Promise<SystemStatus> {
     const resp = await fetch(`${API_BASE}/api/cases/system-status`);
     return handleResponse<SystemStatus>(resp);
+  },
+
+  async getAISettings(): Promise<AISettingsResponse> {
+    const resp = await fetch(`${API_BASE}/api/settings/ai`);
+    return handleResponse<AISettingsResponse>(resp);
+  },
+
+  async updateAISettings(payload: {
+    active_provider: AIProviderId;
+    model?: string;
+    api_key?: string;
+    clear_api_key?: boolean;
+  }): Promise<AISettingsResponse> {
+    const resp = await fetch(`${API_BASE}/api/settings/ai`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<AISettingsResponse>(resp);
+  },
+
+  async testAIConnection(payload: {
+    provider: AIProviderId;
+    model?: string;
+    api_key?: string;
+  }): Promise<AIConnectionTestResponse> {
+    const resp = await fetch(`${API_BASE}/api/settings/ai/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<AIConnectionTestResponse>(resp);
+  },
+
+  async fetchAIModels(payload: {
+    provider: AIProviderId;
+    api_key?: string;
+  }): Promise<{ models: string[] }> {
+    const resp = await fetch(`${API_BASE}/api/settings/ai/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<{ models: string[] }>(resp);
   },
 
   async listCases(): Promise<CaseRecord[]> {

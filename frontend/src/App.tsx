@@ -13,12 +13,14 @@ import {
   Activity,
   UserCheck,
   AlignLeft,
+  Settings,
 } from 'lucide-react';
 import { api } from './api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
 import { UploadPanel } from './components/UploadPanel';
 import { IcsrValidityBanner } from './components/IcsrValidityBanner';
 import { SourceTextDrawer } from './components/SourceTextDrawer';
+import { AISettingsModal } from './components/AISettingsModal';
 import { CasePatientTab } from './components/tabs/CasePatientTab';
 import { DrugsTab } from './components/tabs/DrugsTab';
 import { EventsLabsTab } from './components/tabs/EventsLabsTab';
@@ -35,6 +37,7 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('patient');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [busyMessage, setBusyMessage] = useState('');
@@ -47,6 +50,15 @@ export default function App() {
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4500);
+  };
+
+  const refreshSystemStatus = async () => {
+    try {
+      const status = await api.getSystemStatus();
+      setSystemStatus(status);
+    } catch {
+      // ignore
+    }
   };
 
   const loadInitial = async () => {
@@ -83,8 +95,8 @@ export default function App() {
     setBusy(true);
     setBusyMessage(
       runPubmed
-        ? 'SAE PDF 파싱 → E2B(R3) 구조화 추출 → PubMed 문헌 검색 중...'
-        : 'SAE PDF 파싱 및 E2B(R3) 구조화 추출 중...',
+        ? 'SAE PDF → Markdown 변환 → AI E2B(R3) 추출 → PubMed 문헌 검색 중...'
+        : 'SAE PDF → Markdown 변환 및 AI E2B(R3) 구조화 추출 중...',
     );
     try {
       const created = await api.uploadPdf(file, runPubmed);
@@ -103,8 +115,8 @@ export default function App() {
     setBusy(true);
     setBusyMessage(
       runPubmed
-        ? '테스트 모드: 가상 SAE PDF 생성 → 추출 → 실제 PubMed E-utilities 조회 중...'
-        : '테스트 모드: 가상 SAE PDF 생성 및 E2B(R3) 추출 중...',
+        ? '테스트 모드: 샘플 SAE PDF → Markdown → E2B(R3) 추출 → 실제 PubMed 조회 중...'
+        : '테스트 모드: 샘플 SAE PDF → Markdown 및 E2B(R3) 추출 중...',
     );
     try {
       const created = await api.runTestMode(runPubmed);
@@ -243,21 +255,31 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {systemStatus && (
-              <span
-                className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                  systemStatus.has_active_api_key
-                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-                }`}
-                title="LLM 설정 상태 (.env)"
-              >
-                <Sparkles className="h-3 w-3" />
-                {systemStatus.has_active_api_key
-                  ? `${systemStatus.configured_llm_provider} (${systemStatus.configured_llm_model})`
-                  : `${systemStatus.configured_llm_provider} 키 미설정 → Mock 폴백`}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => setAiSettingsOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                systemStatus?.has_active_api_key
+                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
+              }`}
+              title="클릭하여 AI 프로바이더 및 API 키 설정"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              {systemStatus ? (
+                systemStatus.has_active_api_key ? (
+                  <span>
+                    AI: {systemStatus.configured_llm_provider} ({systemStatus.configured_llm_model})
+                  </span>
+                ) : (
+                  <span>
+                    AI 설정 ({systemStatus.configured_llm_provider} · 키 미설정)
+                  </span>
+                )
+              ) : (
+                <span>AI 설정</span>
+              )}
+            </button>
 
             {activeCase && (
               <>
@@ -309,9 +331,11 @@ export default function App() {
       {/* Main Content */}
       {!activeCase ? (
         <UploadPanel
+          systemStatus={systemStatus}
           recentCases={recentCases}
           busy={busy}
           busyMessage={busyMessage}
+          onOpenAISettings={() => setAiSettingsOpen(true)}
           onUploadPdf={handleUploadPdf}
           onRunTestMode={handleRunTestMode}
           onSelectCase={(c) => void openCase(c)}
@@ -394,6 +418,13 @@ export default function App() {
           onClose={() => setDrawerOpen(false)}
         />
       )}
+
+      {/* AI Provider & API Key Settings Modal */}
+      <AISettingsModal
+        open={aiSettingsOpen}
+        onClose={() => setAiSettingsOpen(false)}
+        onSaved={refreshSystemStatus}
+      />
     </div>
   );
 }

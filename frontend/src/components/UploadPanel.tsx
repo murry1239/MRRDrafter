@@ -8,23 +8,29 @@ import {
   FileText,
   CheckCircle2,
   AlertTriangle,
+  KeyRound,
+  ExternalLink,
 } from 'lucide-react';
-import type { CaseRecord } from '../types/case';
+import type { CaseRecord, SystemStatus } from '../types/case';
 import { api } from '../api/client';
 
 interface UploadPanelProps {
+  systemStatus: SystemStatus | null;
   recentCases: CaseRecord[];
   busy: boolean;
   busyMessage: string;
+  onOpenAISettings: () => void;
   onUploadPdf: (file: File, runPubmed: boolean) => Promise<void>;
   onRunTestMode: (runPubmed: boolean) => Promise<void>;
   onSelectCase: (caseRecord: CaseRecord) => void;
 }
 
 export const UploadPanel: React.FC<UploadPanelProps> = ({
+  systemStatus,
   recentCases,
   busy,
   busyMessage,
+  onOpenAISettings,
   onUploadPdf,
   onRunTestMode,
   onSelectCase,
@@ -45,7 +51,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
-      <div className="mb-8 text-center">
+      <div className="mb-6 text-center">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 ring-1 ring-blue-200">
           MRRDrafter 0.1 · Pharmacovigilance Medical Review Workspace
         </span>
@@ -53,9 +59,64 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           CDMS SAE Report → MRR 초안(.docx) & ICH E2B(R3) XML
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          SAE PDF를 구조화 추출하고 실제 PubMed(NCBI E-utilities) 문헌을 스크리닝한 뒤,
-          의학 검토자(HITL)의 확인·수정을 거쳐 최종 문서를 생성합니다.
+          SAE PDF를 Markdown으로 변환 후 AI가 E2B(R3) 항목을 추출하고, 실제 PubMed 문헌 스크리닝과
+          의학 검토자(HITL) 수정을 거쳐 최종 문서를 생성합니다.
         </p>
+      </div>
+
+      {/* AI Provider & API Key Quick Bar */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <KeyRound className="h-4 w-4 text-blue-600" />
+          <span className="font-bold text-slate-800">현재 AI 설정:</span>
+          {systemStatus ? (
+            systemStatus.has_active_api_key ? (
+              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                ✅ {systemStatus.configured_llm_provider} ({systemStatus.configured_llm_model})
+              </span>
+            ) : (
+              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-200">
+                ⚠️ API 키 미설정 ({systemStatus.configured_llm_provider} → 로컬/Mock 폴백)
+              </span>
+            )
+          ) : null}
+          <span className="hidden md:inline text-slate-300">|</span>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="text-slate-500">키 발급:</span>
+            <a
+              href="https://aistudio.google.com/api-keys"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 hover:underline"
+            >
+              Gemini(무료) <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+            <a
+              href="https://console.anthropic.com/settings/keys"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 font-semibold text-amber-800 hover:underline"
+            >
+              Claude <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+            <a
+              href="https://platform.openai.com/api-keys"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 font-semibold text-indigo-700 hover:underline"
+            >
+              ChatGPT <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenAISettings}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          AI 선택 / API 키 설정
+        </button>
       </div>
 
       {busy && (
