@@ -40,6 +40,8 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
           c_2_r_3_country_code: 'KR',
           c_2_r_4_qualification: '1',
           c_2_r_5_primary_source_for_regulatory: e2b.reporters.length === 0,
+          phone: null,
+          email: null,
         },
       ],
     });
@@ -60,12 +62,16 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
           {
             id: `mh-${pt.d_7_1_r_medical_history.length + 1}`,
             condition_verbatim: null,
+            condition_ko: null,
+            condition_en: null,
             meddra_llt_name: null,
             meddra_llt_code: null,
             meddra_pt_name: null,
             meddra_pt_code: null,
             start_date: null,
+            start_date_raw: null,
             end_date: null,
+            end_date_raw: null,
             continuing: null,
             comment: null,
           },
@@ -76,22 +82,103 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
 
   return (
     <div className="space-y-6">
-      {/* C.1 Safety Report & C.5 Study */}
+      {/* C.1 Safety Report & C.5 Study (PV08B-V03 Header & Section A) */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h3 className="text-sm font-bold text-slate-900 mb-3">
-            보고 기본 정보 (Safety Report — C.1)
+            보고 기본 정보 (PV08B-V03 Header / Section A · C.1)
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className={labelCls}>Sender Case ID (C.1.1) *</label>
-              <input
+              <label className={labelCls}>Source (보고 출처)</label>
+              <select
                 className={inputCls}
-                value={sr.c_1_1_sender_case_id ?? ''}
-                placeholder="미기재 (예: KR-SPONSOR-2026-0001)"
+                value={sr.report_source || 'solicited'}
                 onChange={(e) =>
                   updateE2B({
-                    safety_report: { ...sr, c_1_1_sender_case_id: e.target.value || null },
+                    safety_report: {
+                      ...sr,
+                      report_source: e.target.value as 'solicited' | 'unsolicited',
+                    },
+                  })
+                }
+              >
+                <option value="solicited">■ Solicited (연구/PMS 보고)</option>
+                <option value="unsolicited">■ Unsolicited / Spontaneous (자발적 보고)</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>최초 / 추적보고 (Initial / Follow-up)</label>
+              <div className="flex gap-2">
+                <select
+                  className={inputCls}
+                  value={sr.report_category || 'initial'}
+                  onChange={(e) =>
+                    updateE2B({
+                      safety_report: {
+                        ...sr,
+                        report_category: e.target.value as 'initial' | 'followup',
+                      },
+                    })
+                  }
+                >
+                  <option value="initial">Initial (최초보고)</option>
+                  <option value="followup">Follow up (추적보고)</option>
+                </select>
+                {sr.report_category === 'followup' && (
+                  <input
+                    className={`${inputCls} w-20`}
+                    placeholder="F/U #"
+                    value={sr.followup_number ?? ''}
+                    onChange={(e) =>
+                      updateE2B({
+                        safety_report: { ...sr, followup_number: e.target.value || null },
+                      })
+                    }
+                  />
+                )}
+              </div>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelCls}>의뢰자 관리번호 / Management No. (C.1.1) *</label>
+              <input
+                className={inputCls}
+                value={sr.management_no ?? sr.c_1_1_sender_case_id ?? ''}
+                placeholder="예: ID-ATO-OS02_000-000_00_0"
+                onChange={(e) => {
+                  const val = e.target.value || null;
+                  updateE2B({
+                    safety_report: { ...sr, management_no: val, c_1_1_sender_case_id: val },
+                  });
+                }}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>연구책임자 발생인지일 (YYYY-MM-DD)</label>
+              <input
+                className={inputCls}
+                value={sr.investigator_awareness_date ?? sr.c_1_4_first_received_date ?? ''}
+                placeholder="2026-08-10"
+                onChange={(e) =>
+                  updateE2B({
+                    safety_report: {
+                      ...sr,
+                      investigator_awareness_date: e.target.value || null,
+                      c_1_4_first_received_date: e.target.value.replace(/\D/g, '') || null,
+                    },
+                  })
+                }
+              />
+            </div>
+            <div>
+              <label className={labelCls}>의뢰자 인지일 (Awareness Date of Ildong)</label>
+              <input
+                className={inputCls}
+                value={sr.sponsor_awareness_date ?? sr.investigator_awareness_date ?? ''}
+                placeholder="2026-08-10 (15일 기한 자동 계산 기준)"
+                onChange={(e) =>
+                  updateE2B({
+                    safety_report: { ...sr, sponsor_awareness_date: e.target.value || null },
                   })
                 }
               />
@@ -110,98 +197,88 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
                   })
                 }
               >
-                <option value="">미기재 (선택 필요)</option>
-                <option value="1">1 - Spontaneous (자발적 보고 / 시판후)</option>
-                <option value="2">2 - Report from Study (임상시험 / PMS)</option>
-                <option value="3">3 - Other (기타)</option>
+                <option value="">미기재</option>
+                <option value="1">1 - Spontaneous (자발적 보고)</option>
+                <option value="2">2 - Report from Study (연구 / PMS)</option>
+                <option value="3">3 - Other</option>
                 <option value="4">4 - Not available</option>
               </select>
             </div>
             <div>
-              <label className={labelCls}>최초 입수일 (C.1.4, YYYYMMDD)</label>
+              <label className={labelCls}>이상사례 순번 (MRR 파일명용)</label>
               <input
                 className={inputCls}
-                value={sr.c_1_4_first_received_date ?? ''}
-                placeholder="미기재"
+                value={sr.ae_sequence_no ?? '00'}
+                placeholder="00"
                 onChange={(e) =>
                   updateE2B({
-                    safety_report: { ...sr, c_1_4_first_received_date: e.target.value || null },
+                    safety_report: { ...sr, ae_sequence_no: e.target.value || null },
                   })
                 }
               />
-            </div>
-            <div>
-              <label className={labelCls}>최신 정보일 (C.1.5, YYYYMMDD)</label>
-              <input
-                className={inputCls}
-                value={sr.c_1_5_most_recent_info_date ?? ''}
-                placeholder="미기재"
-                onChange={(e) =>
-                  updateE2B({
-                    safety_report: { ...sr, c_1_5_most_recent_info_date: e.target.value || null },
-                  })
-                }
-              />
-            </div>
-            <div>
-              <label className={labelCls}>생성일 (C.1.2, YYYYMMDD)</label>
-              <input
-                className={inputCls}
-                value={sr.c_1_2_creation_date ?? ''}
-                placeholder="YYYYMMDD"
-                onChange={(e) =>
-                  updateE2B({
-                    safety_report: { ...sr, c_1_2_creation_date: e.target.value || null },
-                  })
-                }
-              />
-            </div>
-            <div>
-              <label className={labelCls}>신속보고 대상 (C.1.7)</label>
-              <select
-                className={inputCls}
-                value={sr.c_1_7_expedited_criteria === null ? '' : sr.c_1_7_expedited_criteria ? 'true' : 'false'}
-                onChange={(e) =>
-                  updateE2B({
-                    safety_report: {
-                      ...sr,
-                      c_1_7_expedited_criteria: e.target.value === '' ? null : e.target.value === 'true',
-                    },
-                  })
-                }
-              >
-                <option value="">미기재</option>
-                <option value="true">Yes (예)</option>
-                <option value="false">No (아니오)</option>
-              </select>
             </div>
           </div>
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h3 className="text-sm font-bold text-slate-900 mb-3">
-            연구 / 조사 정보 (Study / PMS — C.5)
+            연구 / 기관 정보 (Protocol & Institution — C.5)
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className={labelCls}>연구/조사명 (Study Name, C.5.2)</label>
+            <div>
+              <label className={labelCls}>과제번호 / Protocol No. (C.5.3)</label>
               <input
                 className={inputCls}
-                value={st.c_5_2_study_name ?? ''}
-                placeholder="미기재 (자발적 보고 시 비워둘 수 있음)"
+                value={st.c_5_3_sponsor_study_number ?? ''}
+                placeholder="동적 과제번호 (예: ID-ATO-OS02)"
                 onChange={(e) =>
-                  updateE2B({ study: { ...st, c_5_2_study_name: e.target.value || null } })
+                  updateE2B({ study: { ...st, c_5_3_sponsor_study_number: e.target.value || null } })
                 }
               />
             </div>
             <div>
-              <label className={labelCls}>프로토콜 번호 (C.5.3)</label>
+              <label className={labelCls}>기관명/No. (Institution Name/No.)</label>
               <input
                 className={inputCls}
-                value={st.c_5_3_sponsor_study_number ?? ''}
-                placeholder="미기재"
+                value={st.institution_name_no ?? ''}
+                placeholder="예: 00대학교 00병원/#016"
                 onChange={(e) =>
-                  updateE2B({ study: { ...st, c_5_3_sponsor_study_number: e.target.value || null } })
+                  updateE2B({ study: { ...st, institution_name_no: e.target.value || null } })
+                }
+              />
+            </div>
+            <div>
+              <label className={labelCls}>연구책임자 (Principal Investigator)</label>
+              <input
+                className={inputCls}
+                value={st.principal_investigator ?? ''}
+                placeholder="예: 최종일"
+                onChange={(e) =>
+                  updateE2B({ study: { ...st, principal_investigator: e.target.value || null } })
+                }
+              />
+            </div>
+            <div className="flex items-end pb-1">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={Boolean(st.deidentify_pi_in_mrr)}
+                  onChange={(e) =>
+                    updateE2B({ study: { ...st, deidentify_pi_in_mrr: e.target.checked } })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>MRR 출력 시 연구책임자 이름 비식별화(이니셜)</span>
+              </label>
+            </div>
+            <div>
+              <label className={labelCls}>대상자 번호 (Subject No.)</label>
+              <input
+                className={inputCls}
+                value={st.subject_id ?? ''}
+                placeholder="스크리닝번호"
+                onChange={(e) =>
+                  updateE2B({ study: { ...st, subject_id: e.target.value || null } })
                 }
               />
             </div>
@@ -222,28 +299,8 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
                 <option value="">미기재</option>
                 <option value="1">1 - Clinical trials (임상시험)</option>
                 <option value="2">2 - Individual patient use</option>
-                <option value="3">3 - Other studies (PMS / 관찰연구)</option>
+                <option value="3">3 - Other / Observational study (관찰연구·PMS)</option>
               </select>
-            </div>
-            <div>
-              <label className={labelCls}>기관 번호 (Site ID)</label>
-              <input
-                className={inputCls}
-                value={st.site_id ?? ''}
-                placeholder="미기재"
-                onChange={(e) => updateE2B({ study: { ...st, site_id: e.target.value || null } })}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>대상자 번호 (Subject ID)</label>
-              <input
-                className={inputCls}
-                value={st.subject_id ?? ''}
-                placeholder="미기재"
-                onChange={(e) =>
-                  updateE2B({ study: { ...st, subject_id: e.target.value || null } })
-                }
-              />
             </div>
           </div>
         </section>

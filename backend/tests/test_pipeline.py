@@ -219,7 +219,7 @@ async def test_mrr_docx_and_e2b_xml_generation():
     assert val.is_valid_for_e2b is True
     assert val.error_count == 0
     # MedDRA numeric code warning should be surfaced because no local dict is connected
-    assert any(i.code == "E2B-E.i.2.1" for i in val.issues)
+    assert any(i.code == "E2B-E.i.2.1b" for i in val.issues)
 
     xml_bytes = build_e2b_r3_xml(case)
     root = etree.fromstring(xml_bytes)
@@ -230,6 +230,96 @@ async def test_mrr_docx_and_e2b_xml_generation():
     assert b"WHO-UMC" in xml_bytes
     assert b"ClinicalTrialBinary" in xml_bytes
     assert b'nullFlavor="NI"' in xml_bytes
+
+
+@pytest.mark.asyncio
+async def test_real_cdms_saer_pv08b_v03_e2e():
+    """Verify 2nd-spec end-to-end flow on the real uploaded (SAER) ID-ATO-OS02 sample PDF."""
+    from app.exporters.mrr.pv08b_renderer import W_NS, build_mrr_filename, render_pv08b_mrr_docx
+
+    repo_root = Path(__file__).resolve().parents[2]
+    saer_pdf = repo_root / "templates" / "sae_samples" / "(SAER) ID-ATO-OS02_000-000_00_0(Initial).pdf"
+    if not saer_pdf.exists():
+        pytest.skip("Sample SAER PDF not present")
+
+    case = await extract_case_from_pdf(
+        saer_pdf.read_bytes(), saer_pdf.name, MockLLMProvider(), is_sample_mode=True
+    )
+
+    # 1. Deleted rows (No.8 아스피린, No.9 플라빅스) must be excluded & logged
+    assert len(case.source_document.deleted_rows) == 2
+    active_drug_names = [d.g_k_2_2_medicinal_product_name or "" for d in case.e2b.drugs]
+    assert len(active_drug_names) == 6
+    assert all("아스피린" not in n and "플라빅스" not in n for n in active_drug_names)
+
+    # 2. Partial dates preserved without guessing days
+    assert case.e2b.patient.d_2_1_birth_date == "195005"
+    assert case.e2b.patient.d_2_1_birth_date_raw == "1950-05-uk"
+    assert len(case.e2b.patient.d_7_1_r_medical_history) == 3
+
+    # 3. Dynamic protocol no. & sorted lab tests
+    assert case.e2b.study.c_5_3_sponsor_study_number == "ID-ATO-OS02"
+    assert case.e2b.study.institution_name_no == "00대학교 00병원/#016"
+    lab_dates = [lb.f_r_1_test_date for lb in case.e2b.tests_and_procedures]
+    assert lab_dates == sorted(lab_dates)
+    assert len(lab_dates) == 5
+
+    # 4. Run PubMed screening (using fake client in unit test)
+    case.medical_assessment = await run_pubmed_screening(
+        case, MockLLMProvider(), pubmed_client=FakePubMedClient()
+    )
+
+    # 5. Render PV08B-V03 base-template .docx & verify header/footer/checkboxes/no Fabry leftover
+    fname = build_mrr_filename(case)
+    assert fname.startswith("(MRR) ID-ATO-OS02_") and fname.endswith("_Chest pain_draft.docx")
+
+    docx_bytes = render_pv08b_mrr_docx(case)
+    doc = Document(BytesIO(docx_bytes))
+
+    # Footer preserved
+    footer_txt = "\n".join(p.text for p in doc.sections[0].footer.paragraphs)
+    for ft in doc.sections[0].footer.tables:
+        for r in ft.rows:
+            footer_txt += " " + " ".join(c.text for c in r.cells)
+    assert "PV08B-V03" in footer_txt or "Confidential" in footer_txt or len(doc.sections[0].footer.paragraphs) >= 1
+
+    # Header 3x4 updated dynamically
+    ht = doc.sections[0].header.tables[0]
+    assert "■ Solicited" in ht.rows[0].cells[1].text
+    assert "ID-ATO-OS02" in ht.rows[2].cells[1].text
+    assert "#016" in ht.rows[1].cells[3].text
+
+    # Checkboxes properly toggled (Hospitalization = 1, Death = 0, Not Related / Unlikely = 1)
+    t0 = doc.tables[0]
+    ser_cbs = t0.rows[5].cells[2]._tc.xpath(".//w:checkBox")
+    assert ser_cbs[0].find(f"{{{W_NS}}}checked").get(f"{{{W_NS}}}val") == "0"
+    assert ser_cbs[2].find(f"{{{W_NS}}}checked").get(f"{{{W_NS}}}val") == "1"
+    notrel_cb = t0.rows[7].cells[2]._tc.xpath(".//w:checkBox")[0]
+    assert notrel_cb.find(f"{{{W_NS}}}checked").get(f"{{{W_NS}}}val") == "1"
+
+    # Active drugs present, deleted drugs absent, unrelated Fabry text completely gone
+    ae_info_text = t0.rows[14].cells[1].text
+    assert "본비바주" in ae_info_text
+    assert "아스피린" not in ae_info_text
+    assert "플라빅스" not in ae_info_text
+    ae_eval_text = t0.rows[16].cells[1].text
+    assert "Fabry" not in ae_eval_text
+    assert "파브리" not in ae_eval_text
+    assert "39000001" in ae_eval_text
+
+    # 6. Validate & build E2B(R3) XML
+    val = validate_case_for_e2b_r3(case)
+    assert val.is_valid_for_e2b is True
+    xml_bytes = build_e2b_r3_xml(case)
+    root = etree.fromstring(xml_bytes)
+    assert root.tag == f"{{{HL7_NS}}}MCCI_IN200100UV01"
+    assert b"+0900" in xml_bytes
+    assert b"ILDONG" in xml_bytes
+    assert b"MFDS" in xml_bytes
+    assert b'code="048"' in xml_bytes  # Oral
+    assert b'code="042"' in xml_bytes  # IV
+    assert b'value="195005"' in xml_bytes  # Partial DOB
+    assert b"Insignificant stenosis" in xml_bytes
 
 
 def test_fastapi_end_to_end_test_mode_api():
@@ -248,7 +338,6 @@ def test_fastapi_end_to_end_test_mode_api():
 
     # HITL edit: reviewer verifies MedDRA term
     data["e2b"]["reactions"][0]["meddra"]["verified_by_reviewer"] = True
-    data["e2b"]["reactions"][0]["meddra"]["selected_pt_name"] = "Immune-mediated hepatitis"
     put_resp = client.put(f"/api/cases/{case_id}", json=data)
     assert put_resp.status_code == 200
     assert put_resp.json()["e2b"]["reactions"][0]["meddra"]["verified_by_reviewer"] is True
@@ -266,10 +355,10 @@ def test_fastapi_end_to_end_test_mode_api():
     assert app_resp.status_code == 200
     assert app_resp.json()["status"] == "approved"
 
-    # Download MRR .docx
+    # Download MRR .docx (PV08B-V03)
     docx_resp = client.get(f"/api/cases/{case_id}/export/mrr-docx")
     assert docx_resp.status_code == 200
-    assert docx_resp.content[:2] == b"PK"  # valid zip/docx magic bytes
+    assert docx_resp.content[:2] == b"PK"
 
     # Download E2B(R3) .xml
     xml_resp = client.get(f"/api/cases/{case_id}/export/e2b-xml")

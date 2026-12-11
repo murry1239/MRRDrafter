@@ -1,4 +1,4 @@
-"""Aggregate CaseRecord schema combining source PDF, E2B(R3), Assessment, Narratives, and HITL Review."""
+"""Aggregate CaseRecord schema combining source PDF, deleted-row log, E2B(R3), Assessment, Narratives, and HITL Review."""
 
 from __future__ import annotations
 
@@ -7,6 +7,16 @@ from pydantic import BaseModel, Field
 
 from app.schemas.assessment import MedicalAssessment
 from app.schemas.e2b_r3 import E2BR3Data
+
+
+class DeletedRowLog(BaseModel):
+    """Audit log of rows automatically excluded because of pink shading / strikethrough in CDMS PDF."""
+
+    page_number: int
+    section: str = ""
+    row_no: str = ""
+    raw_cells: list[str] = Field(default_factory=list)
+    reason: str = "취소선/적색 음영(삭제 처리된 데이터)"
 
 
 class ExtractedPage(BaseModel):
@@ -23,6 +33,7 @@ class SourceDocumentMeta(BaseModel):
     llm_provider_used: str = ""
     llm_model_used: str = ""
     raw_pages: list[ExtractedPage] = Field(default_factory=list)
+    deleted_rows: list[DeletedRowLog] = Field(default_factory=list)
 
 
 class ICSRValidityCheck(BaseModel):

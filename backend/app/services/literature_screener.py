@@ -22,18 +22,19 @@ from app.services.llm.base import BaseLLMProvider
 from app.services.pubmed_client import PubMedClient, build_pubmed_queries
 
 
-SCREENING_SYSTEM_PROMPT = """You are a senior Pharmacovigilance Medical Reviewer preparing a Medical Review Report (MRR).
-You are given a structured SAE case summary AND a list of genuine PubMed articles fetched from NCBI E-utilities.
+SCREENING_SYSTEM_PROMPT = """You are a senior Pharmacovigilance Medical Reviewer preparing a PV08B-V03 Medical Review Report (MRR).
+You are given a structured SAE case summary (including suspect drug, adverse event, and ACTUAL patient medical history) AND a list of genuine PubMed articles fetched from NCBI E-utilities.
 
 STRICT ANTI-HALLUCINATION RULES:
 1. You MUST ONLY cite PMIDs that appear verbatim in the provided `articles` list. NEVER invent a PMID.
-2. For `highlighted_sentences`, you MUST copy exact verbatim sentence(s) directly from that article's `abstract` without paraphrasing or modifying words.
-3. Evaluate all 3 core MRR assessment elements:
-   - Seriousness (중대성): based on ICH E2B criteria and clinical severity.
-   - Relatedness / Causality (인과관계): evaluate primarily using WHO-UMC 6-tier scale (`Certain`, `Probable / Likely`, `Possible`, `Unlikely`, `Conditional / Unclassified`, `Unassessable / Unclassifiable`) AND also provide the Clinical Trial binary scale (`Related`, `Not Related`, `Not Assessed`).
-   - Expectedness (예측성): `Expected`, `Unexpected`, or `Undetermined` — always explicitly remind the reviewer to verify against the official Reference Safety Information (K-Label / SmPC / CCDS / IB).
-4. Write clear Korean rationales (with standard English PV terminology in parentheses where helpful).
-5. Return ONLY a single valid JSON object.
+2. NEVER introduce any disease or medical condition NOT present in this patient's actual medical history or adverse event.
+3. For `highlighted_sentences`, copy exact verbatim sentence(s) directly from that article's `abstract` without modifying words.
+4. Generate `literature_summary_bullets`: 1-3 concise Korean numbered evidence summaries strictly grounded in the selected real PubMed articles.
+5. Evaluate all 3 core MRR elements:
+   - Seriousness (중대성): ICH E2B criteria & clinical severity.
+   - Relatedness / Causality (인과관계): WHO-UMC 6-tier scale (`Certain`, `Probable / Likely`, `Possible`, `Unlikely`, `Conditional / Unclassified`, `Unassessable / Unclassifiable`) AND binary scale (`Related` / `Not Related`). Write structured Korean rationale covering temporal relationship, patient age/comorbid risk factors, underlying disease symptom overlap, action taken on suspect drug & recovery, and final causality conclusion.
+   - Expectedness (예측성): `Expected`, `Unexpected`, or `Undetermined` with reminder to verify against latest Product Information (허가사항).
+6. Return ONLY a single valid JSON object.
 """
 
 
@@ -52,32 +53,60 @@ def verify_sentence_in_abstract(sentence: str, abstract: str) -> bool:
 
 def _build_case_summary(case: CaseRecord) -> dict[str, Any]:
     suspect_drugs: list[str] = []
+    suspect_product_names: list[str] = []
+    suspect_action_taken: Optional[str] = None
     has_positive_dechallenge = False
+
     for d in case.e2b.drugs:
         if d.g_k_1_characterization in ("1", "3"):
+            if d.g_k_2_2_medicinal_product_name:
+                suspect_product_names.append(d.g_k_2_2_medicinal_product_name)
             subs = [s.substance_name for s in d.g_k_2_3_r_substances if s.substance_name]
             suspect_drugs.extend(subs if subs else ([d.g_k_2_2_medicinal_product_name] if d.g_k_2_2_medicinal_product_name else []))
+            suspect_action_taken = d.g_k_8_action_taken
             for m in d.g_k_9_i_drug_reaction_matrix:
                 if m.dechallenge_result and "positive" in m.dechallenge_result.lower():
                     has_positive_dechallenge = True
 
     reactions: list[str] = []
     criteria: list[str] = []
+    investigator_who_umc: Optional[str] = None
+    investigator_binary: Optional[str] = None
     for rx in case.e2b.reactions:
-        term = rx.meddra.selected_pt_name or rx.e_i_1_1a_verbatim_term
+        term = rx.meddra.selected_pt_name or rx.term_en or rx.e_i_1_1a_verbatim_term
         if term:
             reactions.append(term)
         for lbl in rx.e_i_3_2_seriousness.active_labels():
             if lbl not in criteria:
                 criteria.append(lbl)
+        if rx.investigator_causality_who_umc and not investigator_who_umc:
+            investigator_who_umc = rx.investigator_causality_who_umc
+        if rx.investigator_causality_binary and not investigator_binary:
+            investigator_binary = rx.investigator_causality_binary
+
+    medical_history = [
+        {
+            "ko": m.condition_ko or m.condition_verbatim,
+            "en": m.condition_en,
+            "continuing": m.continuing,
+        }
+        for m in case.e2b.patient.d_7_1_r_medical_history
+    ]
 
     return {
         "case_id": case.case_id,
         "report_type": case.e2b.safety_report.c_1_3_report_type,
+        "patient_age": case.e2b.patient.d_2_2a_age_value,
+        "patient_sex": case.e2b.patient.d_5_sex,
+        "medical_history": medical_history,
+        "suspect_product_names": suspect_product_names,
         "suspect_drugs": list(dict.fromkeys(suspect_drugs)),
+        "suspect_action_taken": suspect_action_taken,
         "reactions": list(dict.fromkeys(reactions)),
         "is_serious": bool(criteria),
         "seriousness_criteria": criteria,
+        "investigator_causality_who_umc": investigator_who_umc,
+        "investigator_causality_binary": investigator_binary,
         "has_positive_dechallenge": has_positive_dechallenge,
         "narrative_en": case.narratives.h_1_case_narrative_en,
     }
@@ -90,6 +119,7 @@ def _build_screening_user_prompt(case_summary: dict[str, Any], articles: list[Pu
             "title": a.title,
             "journal": a.journal,
             "pub_year": a.pub_year,
+            "doi": a.doi,
             "abstract": a.abstract,
         }
         for a in articles
@@ -99,8 +129,9 @@ def _build_screening_user_prompt(case_summary: dict[str, Any], articles: list[Pu
         "Output JSON format:\n"
         "{\n"
         '  "seriousness": {"is_serious": true, "criteria": ["..."], "rationale": "...", "supporting_pmids": ["..."]},\n'
-        '  "relatedness": {"primary_scale": "WHO-UMC", "who_umc_category": "Probable / Likely", "binary_category": "Related", "rationale": "...", "supporting_pmids": ["..."]},\n'
-        '  "expectedness": {"category": "Expected", "reference_document": "K-Label / SmPC / RSI 확인 필요", "rationale": "...", "supporting_pmids": ["..."]},\n'
+        '  "relatedness": {"primary_scale": "WHO-UMC", "who_umc_category": "Unlikely", "binary_category": "Not Related", "rationale": "...", "supporting_pmids": ["..."]},\n'
+        '  "expectedness": {"category": "Expected", "reference_document": "Product Information (최신 허가사항 확인 필요)", "rationale": "...", "supporting_pmids": ["..."]},\n'
+        '  "literature_summary_bullets": ["실제 PubMed 문헌(PMID: ...) 기반 한국어 요약 1", "..."],\n'
         '  "screened_articles": [\n'
         '    {"pmid": "...", "relevance_aspects": ["relatedness", "expectedness"], "relevance_summary": "...", "highlighted_sentences": [{"text": "EXACT VERBATIM SENTENCE FROM ABSTRACT", "aspect": "relatedness"}], "selected_for_mrr": true}\n'
         "  ]\n"
@@ -122,6 +153,7 @@ async def run_pubmed_screening(
     client = pubmed_client or PubMedClient()
     queries = build_pubmed_queries(case.e2b, custom_query=custom_query)
     searched_at = datetime.now(timezone.utc).isoformat()
+    existing_ma = case.medical_assessment
 
     try:
         used_queries, fetched_articles = await client.search_and_fetch(queries, max_results=max_results)
@@ -129,9 +161,12 @@ async def run_pubmed_screening(
         error_message = None
     except Exception as exc:
         return MedicalAssessment(
-            seriousness=case.medical_assessment.seriousness,
-            relatedness=case.medical_assessment.relatedness,
-            expectedness=case.medical_assessment.expectedness,
+            seriousness=existing_ma.seriousness,
+            relatedness=existing_ma.relatedness,
+            expectedness=existing_ma.expectedness,
+            reporting_timeline=existing_ma.reporting_timeline,
+            section_b_review=existing_ma.section_b_review,
+            literature_summary_bullets=existing_ma.literature_summary_bullets,
             pubmed=PubMedSearchResult(
                 queries_used=queries,
                 searched_at=searched_at,
@@ -152,7 +187,6 @@ async def run_pubmed_screening(
         },
     )
 
-    # Anti-hallucination guard: only real fetched PMIDs & verified verbatim sentences survive
     fetched_map: dict[str, PubMedArticle] = {a.pmid: a for a in fetched_articles}
     valid_pmids = set(fetched_map.keys())
     valid_aspects: set[str] = {"seriousness", "relatedness", "expectedness"}
@@ -196,27 +230,59 @@ async def run_pubmed_screening(
     seriousness = SeriousnessAssessment(
         is_serious=s_raw.get("is_serious", case_summary["is_serious"]),
         criteria=s_raw.get("criteria") or case_summary["seriousness_criteria"],
-        rationale=str(s_raw.get("rationale") or ""),
+        rationale=str(s_raw.get("rationale") or existing_ma.seriousness.rationale),
         supporting_pmids=_filter_pmids(s_raw.get("supporting_pmids")),
     )
+
+    who_cat = r_raw.get("who_umc_category") or existing_ma.relatedness.who_umc_category
+    bin_cat = r_raw.get("binary_category") or existing_ma.relatedness.binary_category
     relatedness = RelatednessAssessment(
         primary_scale=r_raw.get("primary_scale") if r_raw.get("primary_scale") in ("WHO-UMC", "ClinicalTrialBinary") else "WHO-UMC",
-        who_umc_category=r_raw.get("who_umc_category"),
-        binary_category=r_raw.get("binary_category"),
-        rationale=str(r_raw.get("rationale") or ""),
+        who_umc_category=who_cat,
+        binary_category=bin_cat,
+        rationale=str(r_raw.get("rationale") or existing_ma.relatedness.rationale),
         supporting_pmids=_filter_pmids(r_raw.get("supporting_pmids")),
     )
+
+    exp_cat = e_raw.get("category") or existing_ma.expectedness.category
     expectedness = ExpectednessAssessment(
-        category=e_raw.get("category"),
-        reference_document=e_raw.get("reference_document") or "K-Label / SmPC / RSI 확인 필요",
-        rationale=str(e_raw.get("rationale") or ""),
+        category=exp_cat,
+        reference_type=existing_ma.expectedness.reference_type,
+        product_info_update_date=existing_ma.expectedness.product_info_update_date,
+        other_reference_text=existing_ma.expectedness.other_reference_text,
+        reference_document=e_raw.get("reference_document") or existing_ma.expectedness.reference_document,
+        rationale=str(e_raw.get("rationale") or existing_ma.expectedness.rationale),
         supporting_pmids=_filter_pmids(e_raw.get("supporting_pmids")),
     )
+
+    # Pre-fill Section B from Section A / Assessment if reviewer hasn't customized it yet
+    sec_b = existing_ma.section_b_review.model_copy()
+    if not sec_b.who_umc_category and who_cat:
+        sec_b.who_umc_category = who_cat
+    if not sec_b.binary_category and bin_cat in ("Related", "Not Related"):
+        sec_b.binary_category = bin_cat
+    if not sec_b.expectedness and exp_cat in ("Expected", "Unexpected"):
+        sec_b.expectedness = exp_cat
+
+    lit_bullets = [
+        str(b).strip()
+        for b in (raw.get("literature_summary_bullets") or [])
+        if str(b).strip()
+    ]
+    if not lit_bullets:
+        for art in verified_articles:
+            if art.selected_for_mrr and art.highlighted_sentences:
+                lit_bullets.append(
+                    f"{art.title} ({art.journal}, {art.pub_year}, PMID: {art.pmid}): \"{art.highlighted_sentences[0].text}\""
+                )
 
     return MedicalAssessment(
         seriousness=seriousness,
         relatedness=relatedness,
         expectedness=expectedness,
+        reporting_timeline=existing_ma.reporting_timeline,
+        section_b_review=sec_b,
+        literature_summary_bullets=lit_bullets[:5],
         pubmed=PubMedSearchResult(
             queries_used=used_queries,
             searched_at=searched_at,

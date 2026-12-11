@@ -1,4 +1,4 @@
-"""Medical Assessment (Seriousness / Relatedness / Expectedness) and PubMed evidence schemas."""
+"""Medical Assessment (3 elements + Reporting Timeline + Section B Medical Review) & PubMed schemas."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ class SeriousnessAssessment(BaseModel):
 
 
 class RelatednessAssessment(BaseModel):
-    """Supports post-marketing WHO-UMC 6-tier primary scale plus optional clinical-trial binary scale."""
+    """Supports WHO-UMC 6-tier scale + Clinical Trial binary scale."""
 
     primary_scale: Literal["WHO-UMC", "ClinicalTrialBinary"] = "WHO-UMC"
     who_umc_category: Optional[WHOUMCCategory] = None
@@ -76,16 +76,50 @@ class RelatednessAssessment(BaseModel):
 
 class ExpectednessAssessment(BaseModel):
     category: Optional[ExpectednessCategory] = None
+    reference_type: Literal["IB", "Product Information", "Other"] = "Product Information"
+    product_info_update_date: Optional[str] = Field(
+        default=None, description="Product Information 최종업데이트 날짜 (예: 2026-01-15)"
+    )
+    other_reference_text: Optional[str] = None
     reference_document: Optional[str] = Field(
-        default=None,
-        description="Reference Safety Information source (e.g., SmPC, K-Label, CCDS, IB/RSI)",
+        default="Product Information (최신 허가사항 확인 필요)",
+        description="Reference Safety Information display text",
     )
     rationale: str = ""
     supporting_pmids: list[str] = Field(default_factory=list)
+
+
+class ReportingTimeline(BaseModel):
+    """PV08B-V03 Reporting Timeline (MFDS / 15 days / Quarterly)."""
+
+    regulatory_applicable: bool = True
+    regulatory_agency: str = "MFDS"
+    timeline_type: Literal["15_days", "quarterly", "none"] = "15_days"
+    target_date_15d: Optional[str] = Field(
+        default=None, description="의뢰자 인지일 + 15일 (YYYY/MM/DD)"
+    )
+    target_date_quarterly: Optional[str] = None
+
+
+class SectionBMedicalReview(BaseModel):
+    """PV08B-V03 Body Table 2 — Section B. Medical Review (independently editable in HITL)."""
+
+    who_umc_category: Optional[WHOUMCCategory] = None
+    binary_category: Optional[Literal["Related", "Not Related"]] = None
+    expectedness: Optional[Literal["Expected", "Unexpected"]] = None
+    followup_required: bool = False
+    followup_specify: Optional[str] = None
+    comments: str = ""
+    prepared_by_name: str = "OOO / CSA"
+    reviewed_by_csm: str = "OOO / CSM"
+    approved_by_head: str = "OOO / Head of CDG"
 
 
 class MedicalAssessment(BaseModel):
     seriousness: SeriousnessAssessment = Field(default_factory=SeriousnessAssessment)
     relatedness: RelatednessAssessment = Field(default_factory=RelatednessAssessment)
     expectedness: ExpectednessAssessment = Field(default_factory=ExpectednessAssessment)
+    reporting_timeline: ReportingTimeline = Field(default_factory=ReportingTimeline)
+    section_b_review: SectionBMedicalReview = Field(default_factory=SectionBMedicalReview)
+    literature_summary_bullets: list[str] = Field(default_factory=list)
     pubmed: PubMedSearchResult = Field(default_factory=PubMedSearchResult)

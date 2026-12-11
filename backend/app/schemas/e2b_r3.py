@@ -1,9 +1,10 @@
-"""ICH E2B(R3) internal standard Pydantic v2 schema models.
+"""ICH E2B(R3) internal standard Pydantic v2 schema models (aligned with CDMS SAER & PV08B-V03).
 
 Data integrity rule:
 Any clinical value, date, or code not explicitly documented in the source PDF
-MUST remain `None` (never guessed or fabricated) so that the reviewer can inspect
-and populate missing values in the HITL UI.
+MUST remain `None` (never guessed or fabricated). Partial dates (e.g. 1950-05-UK,
+2013-UK-UK) are preserved in raw form for MRR display and normalized to valid
+E2B precision (YYYYMM / YYYY) for XML output.
 """
 
 from __future__ import annotations
@@ -13,10 +14,10 @@ from pydantic import BaseModel, Field
 
 
 class SafetyReportInfo(BaseModel):
-    """ICH E2B(R3) Section C.1 — Identification of the Case Safety Report."""
+    """ICH E2B(R3) Section C.1 + PV08B-V03 administrative metadata."""
 
     c_1_1_sender_case_id: Optional[str] = Field(
-        default=None, description="C.1.1 Sender's (case) Safety Report Unique Identifier"
+        default=None, description="C.1.1 Sender's Case Safety Report Unique Identifier / Management No."
     )
     c_1_2_creation_date: Optional[str] = Field(
         default=None, description="C.1.2 Date of Creation (YYYYMMDD)"
@@ -32,24 +33,57 @@ class SafetyReportInfo(BaseModel):
         default=None, description="C.1.5 Date of Most Recent Information for This Report (YYYYMMDD)"
     )
     c_1_7_expedited_criteria: Optional[bool] = Field(
-        default=None, description="C.1.7 Does This Case Fulfil the Local Criteria for an Expedited Report?"
+        default=None, description="C.1.7 Expedited report criteria"
     )
     c_1_8_1_worldwide_unique_case_id: Optional[str] = Field(
         default=None, description="C.1.8.1 Worldwide Unique Case Identification"
     )
 
+    # PV08B-V03 MRR-specific administrative fields
+    report_source: Literal["solicited", "unsolicited"] = Field(
+        default="solicited",
+        description="Header Source: solicited (Protocol study/PMS) vs unsolicited/spontaneous",
+    )
+    report_category: Literal["initial", "followup"] = Field(
+        default="initial",
+        description="Section A: Initial vs Follow up",
+    )
+    followup_number: Optional[str] = None
+    investigator_awareness_date: Optional[str] = Field(
+        default=None, description="SAER B. 연구책임자 발생인지일 (YYYY-MM-DD)"
+    )
+    sponsor_awareness_date: Optional[str] = Field(
+        default=None, description="PV08B-V03 의뢰자 인지일 (YYYY-MM-DD, 기본값=연구책임자 인지일)"
+    )
+    management_no: Optional[str] = Field(
+        default=None, description="SAER B. 의뢰자 관리번호"
+    )
+    ae_sequence_no: Optional[str] = Field(
+        default=None, description="이상사례 순번 (출력 파일명 구성용, 예: 00)"
+    )
+    sender_organization: str = Field(default="ILDONG", description="E2B N.2.r.2 Message Sender Identifier")
+    receiver_organization: str = Field(default="MFDS", description="E2B N.2.r.3 Message Receiver Identifier")
+
 
 class StudyInfo(BaseModel):
-    """ICH E2B(R3) Section C.5 — Study Identification (populated for clinical/PMS studies)."""
+    """ICH E2B(R3) Section C.5 + PV08B-V03 Header study metadata."""
 
     c_5_2_study_name: Optional[str] = None
-    c_5_3_sponsor_study_number: Optional[str] = None
+    c_5_3_sponsor_study_number: Optional[str] = Field(
+        default=None, description="과제번호 / Protocol No. (동적 추출)"
+    )
     c_5_4_study_type: Optional[Literal["1", "2", "3"]] = Field(
         default=None,
-        description="1=Clinical trials, 2=Individual patient use, 3=Other studies (e.g., PMS/NIS)",
+        description="1=Clinical trials, 2=Individual patient use, 3=Other/Observational study",
+    )
+    institution_name_no: Optional[str] = Field(
+        default=None, description="기관명/No. (예: 00대학교 00병원/#016)"
     )
     site_id: Optional[str] = None
     subject_id: Optional[str] = None
+    subject_initials: Optional[str] = None
+    principal_investigator: Optional[str] = None
+    deidentify_pi_in_mrr: bool = False
 
 
 class ReporterInfo(BaseModel):
@@ -60,27 +94,31 @@ class ReporterInfo(BaseModel):
     c_2_r_1_4_family_name: Optional[str] = None
     c_2_r_2_1_organization: Optional[str] = None
     c_2_r_2_2_department: Optional[str] = None
-    c_2_r_3_country_code: Optional[str] = Field(
-        default=None, description="ISO 3166-1 alpha-2 country code, e.g., KR, US"
-    )
+    c_2_r_3_country_code: Optional[str] = Field(default="KR")
     c_2_r_4_qualification: Optional[Literal["1", "2", "3", "4", "5"]] = Field(
         default=None,
         description="1=Physician, 2=Pharmacist, 3=Other HCP, 4=Lawyer, 5=Consumer/Non-HCP",
     )
     c_2_r_5_primary_source_for_regulatory: bool = True
+    phone: Optional[str] = None
+    email: Optional[str] = None
 
 
 class MedicalHistoryItem(BaseModel):
-    """ICH E2B(R3) Section D.7.1.r — Structured Information on Relevant Medical History."""
+    """ICH E2B(R3) Section D.7.1.r — Relevant Medical History."""
 
     id: str = Field(default="mh-1")
     condition_verbatim: Optional[str] = None
+    condition_ko: Optional[str] = None
+    condition_en: Optional[str] = None
     meddra_llt_name: Optional[str] = None
     meddra_llt_code: Optional[str] = None
     meddra_pt_name: Optional[str] = None
     meddra_pt_code: Optional[str] = None
-    start_date: Optional[str] = None
+    start_date: Optional[str] = Field(default=None, description="Normalized E2B date (YYYYMMDD/YYYYMM/YYYY)")
+    start_date_raw: Optional[str] = Field(default=None, description="Original partial date for MRR (e.g., 2013-uk-uk)")
     end_date: Optional[str] = None
+    end_date_raw: Optional[str] = None
     continuing: Optional[bool] = None
     comment: Optional[str] = None
 
@@ -97,17 +135,17 @@ class PatientInfo(BaseModel):
     """ICH E2B(R3) Section D — Patient Characteristics."""
 
     d_1_patient_id: Optional[str] = Field(
-        default=None, description="Patient initials or subject ID (no direct PII)"
+        default=None, description="Subject No. / Initials"
     )
-    d_2_1_birth_date: Optional[str] = None
+    d_2_1_birth_date: Optional[str] = Field(
+        default=None, description="Normalized E2B DOB (YYYYMMDD or partial YYYYMM/YYYY)"
+    )
+    d_2_1_birth_date_raw: Optional[str] = Field(
+        default=None, description="Raw DOB preserving partial unknown tokens (e.g., 1950-05-uk)"
+    )
     d_2_2a_age_value: Optional[float] = None
-    d_2_2b_age_unit: Optional[str] = Field(
-        default=None, description="UCUM unit: a (year), mo (month), wk (week), d (day)"
-    )
-    d_2_3_age_group: Optional[Literal["1", "2", "3", "4", "5", "6"]] = Field(
-        default=None,
-        description="1=Foetus, 2=Neonate, 3=Infant, 4=Child, 5=Adolescent, 6=Adult (or Elderly mapping per E2B)",
-    )
+    d_2_2b_age_unit: Optional[str] = Field(default="a")
+    d_2_3_age_group: Optional[Literal["1", "2", "3", "4", "5", "6"]] = None
     d_3_body_weight_kg: Optional[float] = None
     d_4_height_cm: Optional[float] = None
     d_5_sex: Optional[Literal["1", "2"]] = Field(
@@ -130,13 +168,9 @@ class MedDRACandidate(BaseModel):
 
 
 class MedDRACoding(BaseModel):
-    """MedDRA coding block for an adverse event.
+    """MedDRA coding block for an adverse event."""
 
-    In v0.1 without a licensed local MedDRA dictionary, suggestions are marked as
-    `llm_suggested` / `reviewer_manual` and require reviewer confirmation.
-    """
-
-    version: Optional[str] = Field(default=None, description="MedDRA version (e.g., 27.1) if confirmed")
+    version: Optional[str] = None
     selected_llt_name: Optional[str] = None
     selected_llt_code: Optional[str] = None
     selected_pt_name: Optional[str] = None
@@ -148,7 +182,7 @@ class MedDRACoding(BaseModel):
 
 
 class SeriousnessCriteria(BaseModel):
-    """ICH E2B(R3) Section E.i.3.2a–f — Results in Death / Life Threatening / etc."""
+    """ICH E2B(R3) Section E.i.3.2a–f — 6 Seriousness criteria."""
 
     death: Optional[bool] = None
     life_threatening: Optional[bool] = None
@@ -162,15 +196,15 @@ class SeriousnessCriteria(BaseModel):
         if self.death:
             labels.append("Results in Death")
         if self.life_threatening:
-            labels.append("Life Threatening")
+            labels.append("Life-threatening")
         if self.hospitalization:
-            labels.append("Caused / Prolonged Hospitalization")
+            labels.append("Required inpatient hospitalization or prolongation of existing hospitalization")
         if self.disability:
-            labels.append("Disabling / Incapacitating")
+            labels.append("Results in persistent or significant disability/incapacity")
         if self.congenital_anomaly:
-            labels.append("Congenital Anomaly / Birth Defect")
+            labels.append("Congenital anomaly/ Birth defect")
         if self.other_medically_important:
-            labels.append("Other Medically Important Condition")
+            labels.append("Other medically important condition")
         return labels
 
     def any_serious(self) -> bool:
@@ -182,17 +216,26 @@ class ReactionItem(BaseModel):
 
     id: str = Field(default="ae-1")
     e_i_1_1a_verbatim_term: Optional[str] = None
-    e_i_1_1b_language: Optional[str] = Field(default="en", description="ISO 639-1 language code")
+    term_ko: Optional[str] = None
+    term_en: Optional[str] = None
+    e_i_1_1b_language: Optional[str] = Field(default="ko")
     meddra: MedDRACoding = Field(default_factory=MedDRACoding)
     e_i_3_2_seriousness: SeriousnessCriteria = Field(default_factory=SeriousnessCriteria)
     e_i_4_start_date: Optional[str] = None
     e_i_5_end_date: Optional[str] = None
     e_i_7_outcome: Optional[Literal["0", "1", "2", "3", "4", "5"]] = Field(
         default=None,
-        description="1=Recovered/resolved, 2=Recovering/resolving, 3=Not recovered/not resolved, 4=Recovered with sequelae, 5=Fatal, 0=Unknown",
+        description="1=회복됨, 2=회복중, 3=회복되지 않음, 4=후유증, 5=사망, 0=알 수 없음",
     )
     e_i_8_medical_confirmation: Optional[bool] = None
     severity_grade: Optional[str] = None
+    investigator_causality_who_umc: Optional[str] = Field(
+        default=None,
+        description="SAER E. 본제와의 인과관계 (Certain / Probable / Likely / Possible / Unlikely / Conditional / Unclassified / Unassessable / Unclassifiable)",
+    )
+    investigator_causality_binary: Optional[Literal["Related", "Not Related", "NA"]] = None
+    clinical_course_timeline: list[str] = Field(default_factory=list)
+    investigator_opinion: Optional[str] = None
 
 
 class TestResultItem(BaseModel):
@@ -210,7 +253,7 @@ class TestResultItem(BaseModel):
 
 
 class DrugSubstance(BaseModel):
-    """ICH E2B(R3) Section G.k.2.3.r — Substance / Specified Substance Identifier."""
+    """ICH E2B(R3) Section G.k.2.3.r — Active Substance."""
 
     substance_name: Optional[str] = None
     strength_value: Optional[str] = None
@@ -225,14 +268,20 @@ class DrugDosage(BaseModel):
     frequency_text: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+    ongoing: Optional[bool] = None
     route: Optional[str] = None
+    route_e2b_code: Optional[str] = Field(
+        default=None, description="ICH E2B(R3) Route of Administration code (e.g., 048=Oral, 042=IV)"
+    )
     dosage_text: Optional[str] = None
 
 
 class DrugIndication(BaseModel):
-    """ICH E2B(R3) Section G.k.7.r — Indication for Use in Case."""
+    """ICH E2B(R3) Section G.k.7.r — Cleaned Indication for Use."""
 
     verbatim: Optional[str] = None
+    indication_ko: Optional[str] = None
+    indication_en: Optional[str] = None
     meddra_pt_name: Optional[str] = None
     meddra_pt_code: Optional[str] = None
 
@@ -250,7 +299,7 @@ class DrugReactionAssessment(BaseModel):
 
 
 class DrugItem(BaseModel):
-    """ICH E2B(R3) Section G.k — Drug(s) Information."""
+    """ICH E2B(R3) Section G.k — Drug(s) Information (active rows only)."""
 
     id: str = Field(default="drug-1")
     g_k_1_characterization: Literal["1", "2", "3", "4"] = Field(
@@ -265,6 +314,7 @@ class DrugItem(BaseModel):
         default=None,
         description="1=Drug withdrawn, 2=Dose reduced, 3=Dose increased, 4=Dose not changed, 0=Unknown, 9=Not applicable",
     )
+    rechallenge_result: Optional[str] = None
     g_k_9_i_drug_reaction_matrix: list[DrugReactionAssessment] = Field(default_factory=list)
 
 

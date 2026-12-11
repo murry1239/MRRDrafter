@@ -46,7 +46,9 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
       {
         id: `ae-${reactions.length + 1}`,
         e_i_1_1a_verbatim_term: null,
-        e_i_1_1b_language: 'en',
+        term_ko: null,
+        term_en: null,
+        e_i_1_1b_language: 'ko',
         meddra: {
           version: null,
           selected_llt_name: null,
@@ -71,6 +73,10 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
         e_i_7_outcome: null,
         e_i_8_medical_confirmation: null,
         severity_grade: null,
+        investigator_causality_who_umc: null,
+        investigator_causality_binary: null,
+        clinical_course_timeline: [],
+        investigator_opinion: null,
       },
     ]);
   };

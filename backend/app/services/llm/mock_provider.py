@@ -542,8 +542,46 @@ class MockLLMProvider(BaseLLMProvider):
 
         is_serious = bool(case_summary.get("is_serious", False))
         criteria = case_summary.get("seriousness_criteria", [])
-        drugs_str = ", ".join(case_summary.get("suspect_drugs", [])) or "의심약물"
+        prod_names = case_summary.get("suspect_product_names") or case_summary.get("suspect_drugs") or []
+        drugs_str = ", ".join(prod_names) or "의심약물"
         aes_str = ", ".join(case_summary.get("reactions", [])) or "이상사례"
+        inv_who = case_summary.get("investigator_causality_who_umc")
+        inv_bin = case_summary.get("investigator_causality_binary")
+        action_taken = case_summary.get("suspect_action_taken")
+        age = case_summary.get("patient_age")
+        mhs = [m.get("ko") for m in (case_summary.get("medical_history") or []) if m.get("ko")]
+
+        who_cat = inv_who or ("Probable / Likely" if case_summary.get("has_positive_dechallenge") else "Possible")
+        bin_cat = inv_bin if inv_bin in ("Related", "Not Related") else ("Not Related" if who_cat == "Unlikely" else "Related")
+
+        causality_lines = [
+            f"1. {drugs_str} 복용 이후 발생된 SAE로 시간적 선후관계는 존재함.",
+        ]
+        if age or mhs:
+            age_txt = f"만 {int(age)}세" if age else ""
+            mh_txt = ", ".join(mhs)
+            causality_lines.append(
+                f"2. 대상자는 {age_txt} {'및 ' if (age_txt and mh_txt) else ''}{mh_txt} 등 기저질환/위험인자를 보유하고 있음.".strip()
+            )
+        if action_taken == "4":
+            causality_lines.append(f"3. {drugs_str} 투여 중단 없이(Dose not changed) 약물 치료 후 증상이 회복됨.")
+        elif action_taken == "1":
+            causality_lines.append(f"3. {drugs_str} 투여 중단(Drug withdrawn) 및 대증 치료 후 증상이 호전됨.")
+        causality_lines.append(
+            f"상기 사항 및 실제 조회된 PubMed 문헌(PMID: {', '.join(supporting_by_aspect['relatedness']) or '없음'})을 "
+            f"종합 고려하여, {drugs_str} 투여와 {aes_str} 발생의 인과관계는 '{who_cat}'({bin_cat})로 판단함."
+        )
+
+        lit_bullets: list[str] = []
+        for sa in screened_articles[:3]:
+            if sa["highlighted_sentences"]:
+                art_match = next((a for a in articles if str(a.get("pmid")) == sa["pmid"]), None)
+                title = art_match.get("title", "") if art_match else ""
+                journal = art_match.get("journal", "") if art_match else ""
+                year = art_match.get("pub_year", "") if art_match else ""
+                lit_bullets.append(
+                    f"[{journal}, {year}, PMID: {sa['pmid']}] {title} — \"{sa['highlighted_sentences'][0]['text']}\""
+                )
 
         return {
             "seriousness": {
@@ -551,45 +589,27 @@ class MockLLMProvider(BaseLLMProvider):
                 "criteria": criteria,
                 "rationale": (
                     f"{aes_str}은(는) 보고된 중대성 기준({', '.join(criteria) if criteria else '미기재'})에 따라 "
-                    f"{'중대한 이상사례(Serious)' if is_serious else '비중대 이상사례(Non-serious)'}로 평가됨. "
-                    + (
-                        f"참고 PubMed 문헌(PMID: {', '.join(supporting_by_aspect['seriousness'])})에서도 "
-                        "임상적으로 중대한 간독성 및 입원/스테로이드 치료 필요성이 보고됨."
-                        if supporting_by_aspect["seriousness"]
-                        else "추가 문헌 및 원문 임상 경과를 검토자가 최종 확인해야 함."
-                    )
+                    f"{'중대한 이상사례(Serious)' if is_serious else '비중대 이상사례(Non-serious)'}로 평가됨."
                 ),
                 "supporting_pmids": supporting_by_aspect["seriousness"],
             },
             "relatedness": {
                 "primary_scale": "WHO-UMC",
-                "who_umc_category": "Probable / Likely" if case_summary.get("has_positive_dechallenge") else "Possible",
-                "binary_category": "Related",
-                "rationale": (
-                    f"{drugs_str} 투여와 {aes_str} 발생 간 합리적 시간적 선후관계가 존재하며, "
-                    "바이러스성 간염 및 담도 폐쇄 등 대체 원인이 배제되었고 약물 중단 및 스테로이드 치료 후 "
-                    "호전(positive dechallenge)을 보임. "
-                    + (
-                        f"실제 조회된 PubMed 문헌(PMID: {', '.join(supporting_by_aspect['relatedness'])})에서도 "
-                        "동일 약물-이상사례 간 인과적 연관성이 뒷받침됨 (WHO-UMC: Probable / Likely, 이분법: Related)."
-                        if supporting_by_aspect["relatedness"]
-                        else "WHO-UMC 기준 검토자 최종 확정 필요."
-                    )
-                ),
+                "who_umc_category": who_cat,
+                "binary_category": bin_cat,
+                "rationale": "\n".join(causality_lines),
                 "supporting_pmids": supporting_by_aspect["relatedness"],
             },
             "expectedness": {
                 "category": "Expected" if supporting_by_aspect["expectedness"] else "Undetermined",
-                "reference_document": "국내 허가사항(K-Label) / CCDS / 최신 RSI 최종 대조 필요",
+                "reference_document": "Product Information (최신 허가사항 확인 필요)",
                 "rationale": (
-                    f"PubMed 문헌(PMID: {', '.join(supporting_by_aspect['expectedness'])})상 {drugs_str}의 "
-                    f"알려진 안전성 프로파일에 부합하는 이상반응으로 보고되나, 최종 예측성(Expectedness)은 "
-                    "반드시 해당 제품의 최신 허가사항(SmPC/K-Label) 또는 Reference Safety Information(RSI)을 대조하여 확정해야 함."
-                    if supporting_by_aspect["expectedness"]
-                    else "문헌 근거만으로 예측성을 단정할 수 없으며, 최신 허가사항/RSI 확인 필요."
+                    f"본 SAE의 예측성(Expectedness)은 {drugs_str} 최신 허가사항(Product Information) 및 "
+                    f"참고 문헌(PMID: {', '.join(supporting_by_aspect['expectedness']) or '없음'})을 대조하여 최종 판단함."
                 ),
                 "supporting_pmids": supporting_by_aspect["expectedness"],
             },
+            "literature_summary_bullets": lit_bullets,
             "screened_articles": screened_articles,
         }
 

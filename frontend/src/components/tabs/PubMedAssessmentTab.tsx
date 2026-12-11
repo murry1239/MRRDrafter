@@ -174,7 +174,7 @@ export const PubMedAssessmentTab: React.FC<PubMedAssessmentTabProps> = ({
           </div>
         </div>
 
-        {/* 3. Expectedness */}
+        {/* 3. Expectedness + PV08B-V03 Reference */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900">3. 예측성 (Expectedness)</h3>
@@ -182,39 +182,65 @@ export const PubMedAssessmentTab: React.FC<PubMedAssessmentTabProps> = ({
               {ma.expectedness.category || '미확정'}
             </span>
           </div>
-          <div>
-            <label className={labelCls}>예측성 분류</label>
-            <select
-              className={inputCls}
-              value={ma.expectedness.category ?? ''}
-              onChange={(e) =>
-                updateMA({
-                  expectedness: {
-                    ...ma.expectedness,
-                    category: (e.target.value || null) as typeof ma.expectedness.category,
-                  },
-                })
-              }
-            >
-              <option value="">미확정</option>
-              <option value="Expected">Expected (예측 가능 / 허가사항 반영)</option>
-              <option value="Unexpected">Unexpected (예측 불가능 / 미반영)</option>
-              <option value="Undetermined">Undetermined (RSI 확인 필요)</option>
-            </select>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <label className={labelCls}>예측성 분류</label>
+              <select
+                className={inputCls}
+                value={ma.expectedness.category ?? ''}
+                onChange={(e) =>
+                  updateMA({
+                    expectedness: {
+                      ...ma.expectedness,
+                      category: (e.target.value || null) as typeof ma.expectedness.category,
+                    },
+                  })
+                }
+              >
+                <option value="">미확정</option>
+                <option value="Expected">Expected (예측 가능)</option>
+                <option value="Unexpected">Unexpected (예측 불가능)</option>
+                <option value="Undetermined">Undetermined (확인 필요)</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Reference 유형</label>
+              <select
+                className={inputCls}
+                value={ma.expectedness.reference_type || 'Product Information'}
+                onChange={(e) =>
+                  updateMA({
+                    expectedness: {
+                      ...ma.expectedness,
+                      reference_type: e.target.value as 'IB' | 'Product Information' | 'Other',
+                    },
+                  })
+                }
+              >
+                <option value="Product Information">Product Information (허가사항)</option>
+                <option value="IB">Investigator&apos;s Brochure (IB)</option>
+                <option value="Other">Other (기타)</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label className={labelCls}>참조 안전성 문서 (RSI / K-Label / SmPC)</label>
-            <input
-              className={inputCls}
-              value={ma.expectedness.reference_document ?? ''}
-              placeholder="예: 국내 허가사항(K-Label) 최신판"
-              onChange={(e) =>
-                updateMA({
-                  expectedness: { ...ma.expectedness, reference_document: e.target.value || null },
-                })
-              }
-            />
-          </div>
+          {ma.expectedness.reference_type === 'Product Information' && (
+            <div>
+              <label className={labelCls}>허가사항 최종업데이트 날짜</label>
+              <input
+                className={inputCls}
+                value={ma.expectedness.product_info_update_date ?? ''}
+                placeholder="예: 2026-01-15"
+                onChange={(e) =>
+                  updateMA({
+                    expectedness: {
+                      ...ma.expectedness,
+                      product_info_update_date: e.target.value || null,
+                    },
+                  })
+                }
+              />
+            </div>
+          )}
           <div>
             <label className={labelCls}>예측성 판단 근거 (Rationale)</label>
             <textarea
@@ -226,10 +252,192 @@ export const PubMedAssessmentTab: React.FC<PubMedAssessmentTabProps> = ({
               }
             />
           </div>
-          <div className="text-[11px] text-slate-500">
-            참조 PMID: {ma.expectedness.supporting_pmids.join(', ') || '없음'}
-          </div>
         </div>
+      </div>
+
+      {/* PV08B-V03 Reporting Timeline & Section B. Medical Review */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            보고 기한 (PV08B-V03 Reporting Timeline)
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelCls}>규제기관 보고 대상</label>
+              <select
+                className={inputCls}
+                value={ma.reporting_timeline.regulatory_applicable ? 'yes' : 'no'}
+                onChange={(e) =>
+                  updateMA({
+                    reporting_timeline: {
+                      ...ma.reporting_timeline,
+                      regulatory_applicable: e.target.value === 'yes',
+                    },
+                  })
+                }
+              >
+                <option value="yes">Regulatory agency (MFDS 등)</option>
+                <option value="no">Not Applicable</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>규제기관명</label>
+              <input
+                className={inputCls}
+                value={ma.reporting_timeline.regulatory_agency}
+                onChange={(e) =>
+                  updateMA({
+                    reporting_timeline: {
+                      ...ma.reporting_timeline,
+                      regulatory_agency: e.target.value,
+                    },
+                  })
+                }
+              />
+            </div>
+            <div>
+              <label className={labelCls}>보고 기한 유형</label>
+              <select
+                className={inputCls}
+                value={ma.reporting_timeline.timeline_type}
+                onChange={(e) =>
+                  updateMA({
+                    reporting_timeline: {
+                      ...ma.reporting_timeline,
+                      timeline_type: e.target.value as '15_days' | 'quarterly' | 'none',
+                    },
+                  })
+                }
+              >
+                <option value="15_days">15 days (15일 신속보고)</option>
+                <option value="quarterly">Quarterly (분기 보고)</option>
+                <option value="none">해당 없음</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Target Date (15일 기한 자동계산)</label>
+              <input
+                className={inputCls}
+                value={ma.reporting_timeline.target_date_15d ?? ''}
+                placeholder="YYYY/MM/DD"
+                onChange={(e) =>
+                  updateMA({
+                    reporting_timeline: {
+                      ...ma.reporting_timeline,
+                      target_date_15d: e.target.value || null,
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-indigo-200 bg-indigo-50/20 p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-indigo-950">
+              Section B. Medical Review (의학 검토자 최종 의견)
+            </h3>
+            <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+              Section A와 독립 수정 가능
+            </span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div>
+              <label className={labelCls}>B. WHO-UMC 인과관계</label>
+              <select
+                className={inputCls}
+                value={ma.section_b_review.who_umc_category ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value || null;
+                  updateMA({
+                    section_b_review: {
+                      ...ma.section_b_review,
+                      who_umc_category: val,
+                      binary_category: val ? (val === 'Unlikely' ? 'Not Related' : 'Related') : null,
+                    },
+                  });
+                }}
+              >
+                <option value="">미확정</option>
+                {WHO_UMC_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>B. Expected?</label>
+              <select
+                className={inputCls}
+                value={ma.section_b_review.expectedness ?? ''}
+                onChange={(e) =>
+                  updateMA({
+                    section_b_review: {
+                      ...ma.section_b_review,
+                      expectedness: (e.target.value || null) as 'Expected' | 'Unexpected' | null,
+                    },
+                  })
+                }
+              >
+                <option value="">미확정</option>
+                <option value="Expected">Expected</option>
+                <option value="Unexpected">Unexpected</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Follow-up required?</label>
+              <select
+                className={inputCls}
+                value={ma.section_b_review.followup_required ? 'yes' : 'no'}
+                onChange={(e) =>
+                  updateMA({
+                    section_b_review: {
+                      ...ma.section_b_review,
+                      followup_required: e.target.value === 'yes',
+                    },
+                  })
+                }
+              >
+                <option value="no">No</option>
+                <option value="yes">Yes (specify)</option>
+              </select>
+            </div>
+          </div>
+          {ma.section_b_review.followup_required && (
+            <div>
+              <label className={labelCls}>Follow-up 필요 사항 (specify)</label>
+              <input
+                className={inputCls}
+                value={ma.section_b_review.followup_specify ?? ''}
+                placeholder="추가 추적 확인 필요 사항 입력"
+                onChange={(e) =>
+                  updateMA({
+                    section_b_review: {
+                      ...ma.section_b_review,
+                      followup_specify: e.target.value || null,
+                    },
+                  })
+                }
+              />
+            </div>
+          )}
+          <div>
+            <label className={labelCls}>Section B Comments</label>
+            <textarea
+              rows={2}
+              className={inputCls}
+              value={ma.section_b_review.comments}
+              placeholder="의학 검토자 최종 코멘트"
+              onChange={(e) =>
+                updateMA({
+                  section_b_review: { ...ma.section_b_review, comments: e.target.value },
+                })
+              }
+            />
+          </div>
+        </section>
       </div>
 
       {/* PubMed Search & Evidence List */}

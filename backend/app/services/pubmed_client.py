@@ -41,25 +41,38 @@ def build_pubmed_queries(e2b: E2BR3Data, custom_query: Optional[str] = None) -> 
     for rx in e2b.reactions:
         if rx.meddra.selected_pt_name and rx.meddra.selected_pt_name.strip():
             ae_terms.append(rx.meddra.selected_pt_name.strip())
+        elif rx.term_en and rx.term_en.strip():
+            ae_terms.append(rx.term_en.strip())
         elif rx.e_i_1_1a_verbatim_term and rx.e_i_1_1a_verbatim_term.strip():
-            # Strip parenthetical CTCAE qualifiers for cleaner PubMed matching
-            base_term = rx.e_i_1_1a_verbatim_term.split("(")[0].strip()
+            base_term = rx.e_i_1_1a_verbatim_term.split("(")[0].split("[[")[0].strip()
             if base_term:
                 ae_terms.append(base_term)
+
+    mh_terms: list[str] = []
+    for mh in e2b.patient.d_7_1_r_medical_history:
+        if mh.condition_en and mh.condition_en.strip():
+            mh_terms.append(mh.condition_en.strip())
+        elif mh.meddra_pt_name and mh.meddra_pt_name.strip():
+            mh_terms.append(mh.meddra_pt_name.strip())
 
     # Deduplicate preserving order
     unique_drugs = list(dict.fromkeys(drug_terms))[:3]
     unique_aes = list(dict.fromkeys(ae_terms))[:3]
+    unique_mhs = list(dict.fromkeys(mh_terms))[:3]
 
     queries: list[str] = []
     if unique_drugs and unique_aes:
         drug_clause = " OR ".join(f'"{d}"[Title/Abstract]' for d in unique_drugs)
         ae_clause = " OR ".join(f'"{a}"[Title/Abstract]' for a in unique_aes)
         queries.append(f"({drug_clause}) AND ({ae_clause}) AND hasabstract[text]")
-        # Broader fallback query without [Title/Abstract] restriction in case exact phrase is sparse
+    if unique_aes and unique_mhs:
+        ae_clause = " OR ".join(f'"{a}"[Title/Abstract]' for a in unique_aes)
+        mh_clause = " OR ".join(f'"{m}"[Title/Abstract]' for m in unique_mhs[:2])
+        queries.append(f"({ae_clause}) AND ({mh_clause}) AND (differential OR risk OR adverse OR safety) AND hasabstract[text]")
+    if unique_drugs and unique_aes:
         broad_drug = " OR ".join(f'"{d}"' for d in unique_drugs)
         broad_ae = " OR ".join(f'"{a}"' for a in unique_aes)
-        queries.append(f"({broad_drug}) AND ({broad_ae}) AND (adverse OR toxicity OR safety OR case) AND hasabstract[text]")
+        queries.append(f"({broad_drug}) AND ({broad_ae}) AND (adverse OR safety OR case) AND hasabstract[text]")
     elif unique_drugs:
         drug_clause = " OR ".join(f'"{d}"[Title/Abstract]' for d in unique_drugs)
         queries.append(f"({drug_clause}) AND (adverse event[Title/Abstract] OR toxicity[Title/Abstract]) AND hasabstract[text]")

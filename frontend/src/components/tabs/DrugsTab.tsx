@@ -39,12 +39,17 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
             frequency_text: null,
             start_date: null,
             end_date: null,
+            ongoing: null,
             route: null,
+            route_e2b_code: null,
             dosage_text: null,
           },
         ],
-        g_k_7_r_indications: [{ verbatim: null, meddra_pt_name: null, meddra_pt_code: null }],
+        g_k_7_r_indications: [
+          { verbatim: null, indication_ko: null, indication_en: null, meddra_pt_name: null, meddra_pt_code: null },
+        ],
         g_k_8_action_taken: null,
+        rechallenge_result: null,
         g_k_9_i_drug_reaction_matrix: [],
       },
     ]);
@@ -56,7 +61,7 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
         <div>
           <h3 className="text-sm font-bold text-slate-900">의심약물 및 병용약물 (Drugs — G.k)</h3>
           <p className="text-xs text-slate-500">
-            의심약물의 성분명(Active Substance)은 PubMed 문헌 검색 쿼리에 자동 반영됩니다.
+            의심약물의 성분명(Active Substance)은 PubMed 문헌 검색 쿼리에 자동 반영됩니다. 취소선/삭제 행은 자동 제외되었습니다.
           </p>
         </div>
         <button
@@ -76,10 +81,18 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
           frequency_text: null,
           start_date: null,
           end_date: null,
+          ongoing: null,
           route: null,
+          route_e2b_code: null,
           dosage_text: null,
         };
-        const ind = drug.g_k_7_r_indications[0] || { verbatim: null, meddra_pt_name: null, meddra_pt_code: null };
+        const ind = drug.g_k_7_r_indications[0] || {
+          verbatim: null,
+          indication_ko: null,
+          indication_en: null,
+          meddra_pt_name: null,
+          meddra_pt_code: null,
+        };
         const isSuspect = drug.g_k_1_characterization === '1';
 
         return (

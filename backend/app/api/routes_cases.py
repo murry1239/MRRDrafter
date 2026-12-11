@@ -55,14 +55,28 @@ async def list_cases() -> list[CaseRecord]:
     return repo.list_all()
 
 
+def _load_test_mode_pdf() -> tuple[str, bytes]:
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    samples_dir = repo_root / "templates" / "sae_samples"
+    if samples_dir.exists():
+        pdfs = sorted(samples_dir.glob("*.pdf"))
+        if pdfs:
+            return pdfs[0].name, pdfs[0].read_bytes()
+    return SAMPLE_PDF_FILENAME, generate_sample_sae_pdf()
+
+
 @router.get("/sample-pdf")
 async def download_sample_sae_pdf() -> Response:
-    """Download the built-in zero-PHI fictional CDMS SAE Report PDF."""
-    pdf_bytes = generate_sample_sae_pdf()
+    """Download the active sample CDMS SAE Report PDF."""
+    filename, pdf_bytes = _load_test_mode_pdf()
+    from urllib.parse import quote
+
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{SAMPLE_PDF_FILENAME}"'},
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
 
 
@@ -96,11 +110,11 @@ async def run_test_mode_sample(
     run_pubmed: bool = Query(default=True, description="Run real NCBI PubMed screening on the sample case"),
     use_mock_llm: bool = Query(default=False, description="Force mock LLM even if API key exists"),
 ) -> CaseRecord:
-    """Generate a fictional CDMS SAE Report PDF and execute the full intake + PubMed pipeline."""
-    pdf_bytes = generate_sample_sae_pdf()
+    """Load sample CDMS SAE Report PDF (templates/sae_samples/) and execute the full pipeline."""
+    filename, pdf_bytes = _load_test_mode_pdf()
     llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
-    case = await extract_case_from_pdf(pdf_bytes, SAMPLE_PDF_FILENAME, llm, is_sample_mode=True)
-    repo.save_upload(case.case_id, SAMPLE_PDF_FILENAME, pdf_bytes)
+    case = await extract_case_from_pdf(pdf_bytes, filename, llm, is_sample_mode=True)
+    repo.save_upload(case.case_id, filename, pdf_bytes)
 
     if run_pubmed:
         case.medical_assessment = await run_pubmed_screening(case, llm)

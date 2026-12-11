@@ -1,3 +1,11 @@
+export interface DeletedRowLog {
+  page_number: number;
+  section: string;
+  row_no: string;
+  raw_cells: string[];
+  reason: string;
+}
+
 export interface ExtractedPage {
   page_number: number;
   text: string;
@@ -12,6 +20,7 @@ export interface SourceDocumentMeta {
   llm_provider_used: string;
   llm_model_used: string;
   raw_pages: ExtractedPage[];
+  deleted_rows: DeletedRowLog[];
 }
 
 export interface ICSRValidityCheck {
@@ -40,14 +49,27 @@ export interface SafetyReportInfo {
   c_1_5_most_recent_info_date: string | null;
   c_1_7_expedited_criteria: boolean | null;
   c_1_8_1_worldwide_unique_case_id: string | null;
+  report_source: 'solicited' | 'unsolicited';
+  report_category: 'initial' | 'followup';
+  followup_number: string | null;
+  investigator_awareness_date: string | null;
+  sponsor_awareness_date: string | null;
+  management_no: string | null;
+  ae_sequence_no: string | null;
+  sender_organization: string;
+  receiver_organization: string;
 }
 
 export interface StudyInfo {
   c_5_2_study_name: string | null;
   c_5_3_sponsor_study_number: string | null;
   c_5_4_study_type: '1' | '2' | '3' | null;
+  institution_name_no: string | null;
   site_id: string | null;
   subject_id: string | null;
+  subject_initials: string | null;
+  principal_investigator: string | null;
+  deidentify_pi_in_mrr: boolean;
 }
 
 export interface ReporterInfo {
@@ -59,17 +81,23 @@ export interface ReporterInfo {
   c_2_r_3_country_code: string | null;
   c_2_r_4_qualification: '1' | '2' | '3' | '4' | '5' | null;
   c_2_r_5_primary_source_for_regulatory: boolean;
+  phone: string | null;
+  email: string | null;
 }
 
 export interface MedicalHistoryItem {
   id: string;
   condition_verbatim: string | null;
+  condition_ko: string | null;
+  condition_en: string | null;
   meddra_llt_name: string | null;
   meddra_llt_code: string | null;
   meddra_pt_name: string | null;
   meddra_pt_code: string | null;
   start_date: string | null;
+  start_date_raw: string | null;
   end_date: string | null;
+  end_date_raw: string | null;
   continuing: boolean | null;
   comment: string | null;
 }
@@ -83,6 +111,7 @@ export interface DeathInfo {
 export interface PatientInfo {
   d_1_patient_id: string | null;
   d_2_1_birth_date: string | null;
+  d_2_1_birth_date_raw: string | null;
   d_2_2a_age_value: number | null;
   d_2_2b_age_unit: string | null;
   d_2_3_age_group: '1' | '2' | '3' | '4' | '5' | '6' | null;
@@ -127,6 +156,8 @@ export interface SeriousnessCriteria {
 export interface ReactionItem {
   id: string;
   e_i_1_1a_verbatim_term: string | null;
+  term_ko: string | null;
+  term_en: string | null;
   e_i_1_1b_language: string | null;
   meddra: MedDRACoding;
   e_i_3_2_seriousness: SeriousnessCriteria;
@@ -135,6 +166,10 @@ export interface ReactionItem {
   e_i_7_outcome: '0' | '1' | '2' | '3' | '4' | '5' | null;
   e_i_8_medical_confirmation: boolean | null;
   severity_grade: string | null;
+  investigator_causality_who_umc: string | null;
+  investigator_causality_binary: 'Related' | 'Not Related' | 'NA' | null;
+  clinical_course_timeline: string[];
+  investigator_opinion: string | null;
 }
 
 export interface TestResultItem {
@@ -161,12 +196,16 @@ export interface DrugDosage {
   frequency_text: string | null;
   start_date: string | null;
   end_date: string | null;
+  ongoing: boolean | null;
   route: string | null;
+  route_e2b_code: string | null;
   dosage_text: string | null;
 }
 
 export interface DrugIndication {
   verbatim: string | null;
+  indication_ko: string | null;
+  indication_en: string | null;
   meddra_pt_name: string | null;
   meddra_pt_code: string | null;
 }
@@ -189,6 +228,7 @@ export interface DrugItem {
   g_k_4_r_dosage: DrugDosage[];
   g_k_7_r_indications: DrugIndication[];
   g_k_8_action_taken: '0' | '1' | '2' | '3' | '4' | '9' | null;
+  rechallenge_result: string | null;
   g_k_9_i_drug_reaction_matrix: DrugReactionAssessment[];
 }
 
@@ -233,6 +273,26 @@ export interface PubMedSearchResult {
   articles: PubMedArticle[];
 }
 
+export interface ReportingTimeline {
+  regulatory_applicable: boolean;
+  regulatory_agency: string;
+  timeline_type: '15_days' | 'quarterly' | 'none';
+  target_date_15d: string | null;
+  target_date_quarterly: string | null;
+}
+
+export interface SectionBMedicalReview {
+  who_umc_category: string | null;
+  binary_category: 'Related' | 'Not Related' | null;
+  expectedness: 'Expected' | 'Unexpected' | null;
+  followup_required: boolean;
+  followup_specify: string | null;
+  comments: string;
+  prepared_by_name: string;
+  reviewed_by_csm: string;
+  approved_by_head: string;
+}
+
 export interface MedicalAssessment {
   seriousness: {
     is_serious: boolean | null;
@@ -249,10 +309,16 @@ export interface MedicalAssessment {
   };
   expectedness: {
     category: 'Expected' | 'Unexpected' | 'Undetermined' | null;
+    reference_type: 'IB' | 'Product Information' | 'Other';
+    product_info_update_date: string | null;
+    other_reference_text: string | null;
     reference_document: string | null;
     rationale: string;
     supporting_pmids: string[];
   };
+  reporting_timeline: ReportingTimeline;
+  section_b_review: SectionBMedicalReview;
+  literature_summary_bullets: string[];
   pubmed: PubMedSearchResult;
 }
 
