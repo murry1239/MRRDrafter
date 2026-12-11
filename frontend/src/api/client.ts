@@ -1,0 +1,109 @@
+import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+
+async function handleResponse<T>(resp: Response): Promise<T> {
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const data = await resp.json();
+      detail = data.detail || JSON.stringify(data);
+    } catch {
+      detail = await resp.text();
+    }
+    throw new Error(detail);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  async getSystemStatus(): Promise<SystemStatus> {
+    const resp = await fetch(`${API_BASE}/api/cases/system-status`);
+    return handleResponse<SystemStatus>(resp);
+  },
+
+  async listCases(): Promise<CaseRecord[]> {
+    const resp = await fetch(`${API_BASE}/api/cases`);
+    return handleResponse<CaseRecord[]>(resp);
+  },
+
+  async getCase(caseId: string): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}`);
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async uploadPdf(file: File, runPubmed = true): Promise<CaseRecord> {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/cases/upload?run_pubmed=${runPubmed}`, {
+      method: 'POST',
+      body: form,
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async runTestMode(runPubmed = true): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/test-mode?run_pubmed=${runPubmed}`, {
+      method: 'POST',
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async updateCase(caseRecord: CaseRecord): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseRecord.case_id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(caseRecord),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async runPubmedScreen(caseId: string, customQuery?: string, maxResults = 8): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/pubmed-screen`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        custom_query: customQuery?.trim() ? customQuery.trim() : null,
+        max_results: maxResults,
+      }),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async regenerateNarratives(caseId: string): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/regenerate-narratives`, {
+      method: 'POST',
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async approveCase(caseId: string, reviewerName: string, reviewerNotes: string): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reviewer_name: reviewerName,
+        reviewer_notes: reviewerNotes || null,
+        approved_for_export: true,
+      }),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async validateE2B(caseId: string): Promise<ExportValidationResult> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/validate-e2b`);
+    return handleResponse<ExportValidationResult>(resp);
+  },
+
+  samplePdfUrl(): string {
+    return `${API_BASE}/api/cases/sample-pdf`;
+  },
+
+  mrrDocxUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/mrr-docx`;
+  },
+
+  e2bXmlUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/e2b-xml`;
+  },
+};

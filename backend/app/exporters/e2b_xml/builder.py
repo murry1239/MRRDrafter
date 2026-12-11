@@ -1,0 +1,478 @@
+"""ICH E2B(R3) HL7 v3 ICSR XML Builder (MCCI_IN200100UV01 / PORR_IN049016UV).
+
+Follows the ICH E2B(R3) Implementation Guide structure with standard OIDs and
+explicit HL7 `nullFlavor` handling (`NI`, `UNK`) whenever a clinical value or
+MedDRA numeric code is not documented.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from lxml import etree
+
+from app.schemas.case import CaseRecord
+
+
+HL7_NS = "urn:hl7-org:v3"
+XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+NSMAP = {None: HL7_NS, "xsi": XSI_NS}
+
+# Standard ICH E2B(R3) OIDs
+OID_MESSAGE_ID = "2.16.840.1.113883.3.989.2.1.3.1"
+OID_BATCH_SENDER = "2.16.840.1.113883.3.989.2.1.3.13"
+OID_BATCH_RECEIVER = "2.16.840.1.113883.3.989.2.1.3.14"
+OID_SENDER_CASE_ID = "2.16.840.1.113883.3.989.2.1.3.1"
+OID_WW_CASE_ID = "2.16.840.1.113883.3.989.2.1.3.2"
+OID_REPORT_TYPE = "2.16.840.1.113883.3.989.2.1.1.2"
+OID_OBSERVATION_CODE = "2.16.840.1.113883.3.989.2.1.1.19"
+OID_MEDDRA = "2.16.840.1.113883.6.163"
+OID_SEX_ISO5218 = "1.0.5218"
+OID_QUALIFICATION = "2.16.840.1.113883.3.989.2.1.1.6"
+OID_OUTCOME = "2.16.840.1.113883.3.989.2.1.1.11"
+OID_DRUG_ROLE = "2.16.840.1.113883.3.989.2.1.1.13"
+OID_ACTION_TAKEN = "2.16.840.1.113883.3.989.2.1.1.15"
+OID_STUDY_TYPE = "2.16.840.1.113883.3.989.2.1.1.8"
+OID_COUNTRY = "1.0.3166.1.2.2"
+
+
+def _el(parent: etree._Element, tag: str, attrib: dict[str, str] | None = None, text: str | None = None) -> etree._Element:
+    elem = etree.SubElement(parent, f"{{{HL7_NS}}}{tag}", attrib or {})
+    if text is not None:
+        elem.text = text
+    return elem
+
+
+def _clean_date(val: str | None) -> str | None:
+    if not val:
+        return None
+    digits = "".join(ch for ch in val if ch.isdigit())
+    if len(digits) in (4, 6, 8, 12, 14):
+        return digits
+    return None
+
+
+def build_e2b_r3_xml(case: CaseRecord) -> bytes:
+    """Serialize an approved CaseRecord into ICH E2B(R3) HL7 v3 ICSR XML bytes."""
+    e2b = case.e2b
+    sr = e2b.safety_report
+    now_ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    creation_date = _clean_date(sr.c_1_2_creation_date) or datetime.now(timezone.utc).strftime("%Y%m%d")
+    case_uid = sr.c_1_1_sender_case_id or case.case_id
+
+    # Root Batch Wrapper: MCCI_IN200100UV01
+    root = etree.Element(
+        f"{{{HL7_NS}}}MCCI_IN200100UV01",
+        nsmap=NSMAP,
+        attrib={"ITSVersion": "XML_1.0"},
+    )
+    _el(root, "id", {"root": OID_MESSAGE_ID, "extension": f"BATCH-{case.case_id}-{uuid4().hex[:6].upper()}"})
+    _el(root, "creationTime", {"value": now_ts})
+    _el(root, "responseModeCode", {"code": "D"})
+    _el(root, "interactionId", {"root": "2.16.840.1.113883.1.6", "extension": "MCCI_IN200100UV01"})
+
+    # Nested ICSR Message: PORR_IN049016UV
+    msg = _el(root, "PORR_IN049016UV")
+    _el(msg, "id", {"root": OID_SENDER_CASE_ID, "extension": case_uid})
+    _el(msg, "creationTime", {"value": now_ts})
+    _el(msg, "interactionId", {"root": "2.16.840.1.113883.1.6", "extension": "PORR_IN049016UV"})
+    _el(msg, "processingCode", {"code": "P"})
+    _el(msg, "processingModeCode", {"code": "I"})
+    _el(msg, "acceptAckCode", {"code": "AL"})
+
+    # Receiver & Sender stubs
+    receiver = _el(msg, "receiver", {"typeCode": "RCV"})
+    rcv_dev = _el(receiver, "device", {"classCode": "DEV", "determinerCode": "INSTANCE"})
+    _el(rcv_dev, "id", {"root": OID_BATCH_RECEIVER, "extension": "SAFETYDB_RECEIVER"})
+
+    sender = _el(msg, "sender", {"typeCode": "SND"})
+    snd_dev = _el(sender, "device", {"classCode": "DEV", "determinerCode": "INSTANCE"})
+    _el(snd_dev, "id", {"root": OID_BATCH_SENDER, "extension": "MRRDRAFTER_0_1"})
+
+    # ControlActProcess -> InvestigationEvent (Core ICSR)
+    cap = _el(msg, "controlActProcess", {"classCode": "CACT", "moodCode": "EVN"})
+    _el(cap, "code", {"code": "PORR_TE049016UV", "codeSystem": "2.16.840.1.113883.1.18"})
+    _el(cap, "effectiveTime", {"value": creation_date})
+
+    subj = _el(cap, "subject", {"typeCode": "SUBJ"})
+    inv = _el(subj, "investigationEvent", {"classCode": "INVSTG", "moodCode": "EVN"})
+
+    # C.1.1 & C.1.8.1 Case Identifiers
+    _el(inv, "id", {"root": OID_SENDER_CASE_ID, "extension": case_uid})
+    if sr.c_1_8_1_worldwide_unique_case_id:
+        _el(inv, "id", {"root": OID_WW_CASE_ID, "extension": sr.c_1_8_1_worldwide_unique_case_id})
+    else:
+        _el(inv, "id", {"root": OID_WW_CASE_ID, "extension": case_uid})
+
+    _el(inv, "code", {"code": "PAT_ADV_EVNT", "codeSystem": "2.16.840.1.113883.5.4"})
+
+    # H.1 Case Narrative (English)
+    narrative_text = case.narratives.h_1_case_narrative_en.strip()
+    if narrative_text:
+        _el(inv, "text", text=narrative_text)
+    else:
+        _el(inv, "text", {"nullFlavor": "NI"})
+
+    _el(inv, "statusCode", {"code": "active"})
+
+    # C.1.4 First Received Date & C.1.5 Most Recent Info Date
+    first_dt = _clean_date(sr.c_1_4_first_received_date)
+    if first_dt:
+        _el(inv, "effectiveTime", {"value": first_dt})
+    else:
+        _el(inv, "effectiveTime", {"nullFlavor": "NI"})
+
+    recent_dt = _clean_date(sr.c_1_5_most_recent_info_date)
+    if recent_dt:
+        _el(inv, "availabilityTime", {"value": recent_dt})
+    else:
+        _el(inv, "availabilityTime", {"nullFlavor": "NI"})
+
+    # Adverse Event Assessment Component (Patient, Reactions, Labs, Drugs, Comments)
+    comp = _el(inv, "component", {"typeCode": "COMP"})
+    aea = _el(comp, "adverseEventAssessment", {"classCode": "INVSTG", "moodCode": "EVN"})
+
+    # Section D — Patient
+    subj1 = _el(aea, "subject1", {"typeCode": "SBJ"})
+    primary_role = _el(subj1, "primaryRole", {"classCode": "PAT"})
+    pt = e2b.patient
+    if pt.d_1_patient_id:
+        _el(primary_role, "id", {"root": "2.16.840.1.113883.3.989.2.1.3.7", "extension": pt.d_1_patient_id})
+    else:
+        _el(primary_role, "id", {"nullFlavor": "MSK"})
+
+    player1 = _el(primary_role, "player1", {"classCode": "PSN", "determinerCode": "INSTANCE"})
+    _el(player1, "name", text=pt.d_1_patient_id) if pt.d_1_patient_id else _el(player1, "name", {"nullFlavor": "MSK"})
+
+    # D.5 Sex
+    if pt.d_5_sex in ("1", "2"):
+        _el(player1, "administrativeGenderCode", {"code": pt.d_5_sex, "codeSystem": OID_SEX_ISO5218})
+    else:
+        _el(player1, "administrativeGenderCode", {"nullFlavor": "UNK"})
+
+    # D.2.1 Birth date
+    bdate = _clean_date(pt.d_2_1_birth_date)
+    if bdate:
+        _el(player1, "birthTime", {"value": bdate})
+    else:
+        _el(player1, "birthTime", {"nullFlavor": "NI"})
+
+    # D.9 Death
+    if pt.d_9_death.d_9_1_date_of_death:
+        _el(player1, "deceasedTime", {"value": _clean_date(pt.d_9_death.d_9_1_date_of_death) or pt.d_9_death.d_9_1_date_of_death})
+
+    # D.2.2 Age, D.3 Weight, D.4 Height as subjectOf2 observations
+    if pt.d_2_2a_age_value is not None:
+        s_age = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        obs = _el(s_age, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs, "code", {"code": "3", "codeSystem": OID_OBSERVATION_CODE, "displayName": "age"})
+        age_str = str(int(pt.d_2_2a_age_value)) if pt.d_2_2a_age_value.is_integer() else str(pt.d_2_2a_age_value)
+        _el(obs, "value", {f"{{{XSI_NS}}}type": "PQ", "value": age_str, "unit": pt.d_2_2b_age_unit or "a"})
+
+    if pt.d_3_body_weight_kg is not None:
+        s_wt = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        obs = _el(s_wt, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs, "code", {"code": "7", "codeSystem": OID_OBSERVATION_CODE, "displayName": "bodyWeight"})
+        _el(obs, "value", {f"{{{XSI_NS}}}type": "PQ", "value": str(pt.d_3_body_weight_kg), "unit": "kg"})
+
+    if pt.d_4_height_cm is not None:
+        s_ht = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        obs = _el(s_ht, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs, "code", {"code": "17", "codeSystem": OID_OBSERVATION_CODE, "displayName": "height"})
+        _el(obs, "value", {f"{{{XSI_NS}}}type": "PQ", "value": str(pt.d_4_height_cm), "unit": "cm"})
+
+    # D.7 Medical History Organizer
+    if pt.d_7_1_r_medical_history:
+        s_mh = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        org_mh = _el(s_mh, "organizer", {"classCode": "CATEGORY", "moodCode": "EVN"})
+        _el(org_mh, "code", {"code": "1", "codeSystem": "2.16.840.1.113883.3.989.2.1.1.20", "displayName": "relevantMedicalHistoryAndConcurrentConditions"})
+        for mh in pt.d_7_1_r_medical_history:
+            c_mh = _el(org_mh, "component", {"typeCode": "COMP"})
+            obs = _el(c_mh, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+            if mh.meddra_llt_code:
+                code_el = _el(obs, "code", {"code": mh.meddra_llt_code, "codeSystem": OID_MEDDRA})
+            else:
+                code_el = _el(obs, "code", {"nullFlavor": "NI"})
+            if mh.condition_verbatim:
+                _el(code_el, "originalText", text=mh.condition_verbatim)
+            eff = _el(obs, "effectiveTime", {f"{{{XSI_NS}}}type": "IVL_TS"})
+            if _clean_date(mh.start_date):
+                _el(eff, "low", {"value": _clean_date(mh.start_date) or ""})
+            if _clean_date(mh.end_date):
+                _el(eff, "high", {"value": _clean_date(mh.end_date) or ""})
+            if mh.comment:
+                _el(obs, "text", text=mh.comment)
+
+    # F.r Laboratory & Diagnostic Tests Organizer
+    if e2b.tests_and_procedures:
+        s_lab = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        org_lab = _el(s_lab, "organizer", {"classCode": "CATEGORY", "moodCode": "EVN"})
+        _el(org_lab, "code", {"code": "3", "codeSystem": "2.16.840.1.113883.3.989.2.1.1.20", "displayName": "testsAndProceduresRelevantToTheInvestigation"})
+        for lb in e2b.tests_and_procedures:
+            c_lb = _el(org_lab, "component", {"typeCode": "COMP"})
+            obs = _el(c_lb, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+            code_el = _el(obs, "code", {"nullFlavor": "NI"})
+            if lb.f_r_2_1_test_name:
+                _el(code_el, "originalText", text=lb.f_r_2_1_test_name)
+            if _clean_date(lb.f_r_1_test_date):
+                _el(obs, "effectiveTime", {"value": _clean_date(lb.f_r_1_test_date) or ""})
+            if lb.f_r_3_2_result_value:
+                val_attrib = {f"{{{XSI_NS}}}type": "PQ", "value": lb.f_r_3_2_result_value}
+                if lb.f_r_3_3_result_unit:
+                    val_attrib["unit"] = lb.f_r_3_3_result_unit
+                _el(obs, "value", val_attrib)
+            elif lb.f_r_3_4_unstructured_result:
+                _el(obs, "value", {f"{{{XSI_NS}}}type": "ST"}, text=lb.f_r_3_4_unstructured_result)
+            else:
+                _el(obs, "value", {"nullFlavor": "NI"})
+            if lb.f_r_4_normal_low or lb.f_r_5_normal_high:
+                rr = _el(obs, "referenceRange", {"typeCode": "REFV"})
+                rr_obs = _el(rr, "observationRange", {"classCode": "OBS", "moodCode": "EVN.CRT"})
+                rr_txt = f"{lb.f_r_4_normal_low or ''} - {lb.f_r_5_normal_high or ''}".strip(" -")
+                _el(rr_obs, "text", text=rr_txt)
+            if lb.f_r_6_comments:
+                _el(obs, "text", text=lb.f_r_6_comments)
+
+    # E.i Reactions / Adverse Events
+    reaction_id_map: dict[str, str] = {}
+    for rx in e2b.reactions:
+        rx_uuid = str(uuid4())
+        reaction_id_map[rx.id] = rx_uuid
+        s_rx = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        obs = _el(s_rx, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs, "id", {"root": rx_uuid})
+        _el(obs, "code", {"code": "29", "codeSystem": OID_OBSERVATION_CODE, "displayName": "reaction"})
+
+        # E.i.4 / E.i.5 Onset & End Date
+        eff = _el(obs, "effectiveTime", {f"{{{XSI_NS}}}type": "IVL_TS"})
+        start_d = _clean_date(rx.e_i_4_start_date)
+        end_d = _clean_date(rx.e_i_5_end_date)
+        _el(eff, "low", {"value": start_d} if start_d else {"nullFlavor": "NI"})
+        _el(eff, "high", {"value": end_d} if end_d else {"nullFlavor": "NI"})
+
+        # E.i.2.1 MedDRA Coding + E.i.1.1a Verbatim Term
+        med_code = rx.meddra.selected_llt_code or rx.meddra.selected_pt_code
+        if med_code:
+            val_attrib = {
+                f"{{{XSI_NS}}}type": "CE",
+                "code": med_code,
+                "codeSystem": OID_MEDDRA,
+            }
+            if rx.meddra.version:
+                val_attrib["codeSystemVersion"] = rx.meddra.version
+            if rx.meddra.selected_pt_name:
+                val_attrib["displayName"] = rx.meddra.selected_pt_name
+            val_el = _el(obs, "value", val_attrib)
+        else:
+            val_el = _el(obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
+
+        orig_text = rx.e_i_1_1a_verbatim_term or rx.meddra.selected_pt_name
+        if orig_text:
+            _el(val_el, "originalText", {"language": rx.e_i_1_1b_language or "en"}, text=orig_text)
+
+        # E.i.3.2 Seriousness Criteria
+        ser = rx.e_i_3_2_seriousness
+        seriousness_map = [
+            ("34", "resultsInDeath", ser.death),
+            ("21", "isLifeThreatening", ser.life_threatening),
+            ("33", "requiresInpatientHospitalization", ser.hospitalization),
+            ("35", "resultsInPersistentOrSignificantDisability", ser.disability),
+            ("12", "congenitalAnomalyBirthDefect", ser.congenital_anomaly),
+            ("26", "otherMedicallyImportantCondition", ser.other_medically_important),
+        ]
+        for s_code, s_name, s_flag in seriousness_map:
+            ob_rel = _el(obs, "outboundRelationship2", {"typeCode": "PERT"})
+            s_obs = _el(ob_rel, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+            _el(s_obs, "code", {"code": s_code, "codeSystem": OID_OBSERVATION_CODE, "displayName": s_name})
+            if s_flag is True:
+                _el(s_obs, "value", {f"{{{XSI_NS}}}type": "BL", "value": "true"})
+            elif s_flag is False:
+                _el(s_obs, "value", {f"{{{XSI_NS}}}type": "BL", "value": "false"})
+            else:
+                _el(s_obs, "value", {f"{{{XSI_NS}}}type": "BL", "nullFlavor": "NI"})
+
+        # E.i.7 Outcome
+        out_rel = _el(obs, "outboundRelationship2", {"typeCode": "PERT"})
+        out_obs = _el(out_rel, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(out_obs, "code", {"code": "27", "codeSystem": OID_OBSERVATION_CODE, "displayName": "outcome"})
+        if rx.e_i_7_outcome:
+            _el(out_obs, "value", {f"{{{XSI_NS}}}type": "CE", "code": rx.e_i_7_outcome, "codeSystem": OID_OUTCOME})
+        else:
+            _el(out_obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "UNK"})
+
+    # G.k Drugs (Suspect / Concomitant / Interacting)
+    drug_id_map: dict[str, str] = {}
+    if e2b.drugs:
+        s_drg = _el(primary_role, "subjectOf2", {"typeCode": "SBJ"})
+        org_drg = _el(s_drg, "organizer", {"classCode": "CATEGORY", "moodCode": "EVN"})
+        _el(org_drg, "code", {"code": "4", "codeSystem": "2.16.840.1.113883.3.989.2.1.1.20", "displayName": "drugInformation"})
+
+        for drug in e2b.drugs:
+            drug_uuid = str(uuid4())
+            drug_id_map[drug.id] = drug_uuid
+            c_drg = _el(org_drg, "component", {"typeCode": "COMP"})
+            sadm = _el(c_drg, "substanceAdministration", {"classCode": "SBADM", "moodCode": "EVN"})
+            _el(sadm, "id", {"root": drug_uuid})
+
+            consumable = _el(sadm, "consumable", {"typeCode": "CSM"})
+            inst = _el(consumable, "instanceOfKind", {"classCode": "INST"})
+            kind = _el(inst, "kindOfProduct", {"classCode": "MMAT", "determinerCode": "KIND"})
+            _el(kind, "name", text=drug.g_k_2_2_medicinal_product_name or "Unknown Product")
+
+            # G.k.2.3.r Active Substances
+            for sub in drug.g_k_2_3_r_substances:
+                if not sub.substance_name:
+                    continue
+                ing = _el(kind, "ingredient", {"classCode": "ACTI"})
+                if sub.strength_value:
+                    qty = _el(ing, "quantity")
+                    num_attrib = {"value": sub.strength_value}
+                    if sub.strength_unit:
+                        num_attrib["unit"] = sub.strength_unit
+                    _el(qty, "numerator", num_attrib)
+                    _el(qty, "denominator", {"value": "1"})
+                ing_sub = _el(ing, "ingredientSubstance", {"classCode": "MMAT", "determinerCode": "KIND"})
+                _el(ing_sub, "name", text=sub.substance_name)
+
+            # G.k.4.r Dosage
+            for dos in drug.g_k_4_r_dosage:
+                rel_d = _el(sadm, "outboundRelationship2", {"typeCode": "COMP"})
+                sub_adm = _el(rel_d, "substanceAdministration", {"classCode": "SBADM", "moodCode": "EVN"})
+                if dos.dosage_text:
+                    _el(sub_adm, "text", text=dos.dosage_text)
+                if dos.start_date or dos.end_date:
+                    eff = _el(sub_adm, "effectiveTime", {f"{{{XSI_NS}}}type": "IVL_TS"})
+                    if _clean_date(dos.start_date):
+                        _el(eff, "low", {"value": _clean_date(dos.start_date) or ""})
+                    if _clean_date(dos.end_date):
+                        _el(eff, "high", {"value": _clean_date(dos.end_date) or ""})
+                if dos.route:
+                    rc = _el(sub_adm, "routeCode", {"nullFlavor": "NI"})
+                    _el(rc, "originalText", text=dos.route)
+                if dos.dose_value:
+                    dq_attrib = {"value": dos.dose_value}
+                    if dos.dose_unit:
+                        dq_attrib["unit"] = dos.dose_unit
+                    _el(sub_adm, "doseQuantity", dq_attrib)
+
+            # G.k.7.r Indications
+            for ind in drug.g_k_7_r_indications:
+                if not (ind.verbatim or ind.meddra_pt_name):
+                    continue
+                inb = _el(sadm, "inboundRelationship", {"typeCode": "RSON"})
+                ind_obs = _el(inb, "observation", {"classCode": "OBS", "moodCode": "EVN"})
+                _el(ind_obs, "code", {"code": "19", "codeSystem": OID_OBSERVATION_CODE, "displayName": "indication"})
+                val_el = _el(ind_obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
+                _el(val_el, "originalText", text=ind.verbatim or ind.meddra_pt_name or "")
+
+            # G.k.8 Action Taken
+            if drug.g_k_8_action_taken:
+                inb_act = _el(sadm, "inboundRelationship", {"typeCode": "CAUS"})
+                act = _el(inb_act, "act", {"classCode": "ACT", "moodCode": "EVN"})
+                _el(act, "code", {"code": drug.g_k_8_action_taken, "codeSystem": OID_ACTION_TAKEN})
+
+    # Causality & Drug Characterization Matrix (G.k.1 & G.k.9.i)
+    for drug in e2b.drugs:
+        drug_uuid = drug_id_map.get(drug.id)
+        if not drug_uuid:
+            continue
+        comp_c = _el(aea, "component", {"typeCode": "COMP"})
+        ca = _el(comp_c, "causalityAssessment", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(ca, "code", {"code": "20", "codeSystem": OID_OBSERVATION_CODE, "displayName": "interventionCharacterization"})
+        _el(ca, "value", {f"{{{XSI_NS}}}type": "CE", "code": drug.g_k_1_characterization, "codeSystem": OID_DRUG_ROLE})
+        s_ca = _el(ca, "subject2", {"typeCode": "SUBJ"})
+        pu = _el(s_ca, "productUseReference", {"classCode": "SBADM", "moodCode": "EVN"})
+        _el(pu, "id", {"root": drug_uuid})
+
+        for mat in drug.g_k_9_i_drug_reaction_matrix:
+            rx_uuid = reaction_id_map.get(mat.reaction_id)
+            if not rx_uuid:
+                continue
+            # Emit WHO-UMC causality & optional Binary causality
+            assessments = [
+                ("WHO-UMC", mat.company_causality_who_umc or case.medical_assessment.relatedness.who_umc_category),
+                ("ClinicalTrialBinary", mat.company_causality_binary or case.medical_assessment.relatedness.binary_category),
+                ("Reporter", mat.reporter_causality),
+            ]
+            for method_name, result_val in assessments:
+                if not result_val:
+                    continue
+                c_rel = _el(aea, "component", {"typeCode": "COMP"})
+                ca_rel = _el(c_rel, "causalityAssessment", {"classCode": "OBS", "moodCode": "EVN"})
+                _el(ca_rel, "code", {"code": "39", "codeSystem": OID_OBSERVATION_CODE, "displayName": "causality"})
+                _el(ca_rel, "value", {f"{{{XSI_NS}}}type": "ST"}, text=result_val)
+                _el(ca_rel, "methodCode", {"code": method_name, "codeSystem": "2.16.840.1.113883.3.989.2.1.1.22"})
+                s1 = _el(ca_rel, "subject1", {"typeCode": "SUBJ"})
+                ae_ref = _el(s1, "adverseEffectReference", {"classCode": "OBS", "moodCode": "EVN"})
+                _el(ae_ref, "id", {"root": rx_uuid})
+                s2 = _el(ca_rel, "subject2", {"typeCode": "SUBJ"})
+                pu_ref = _el(s2, "productUseReference", {"classCode": "SBADM", "moodCode": "EVN"})
+                _el(pu_ref, "id", {"root": drug_uuid})
+
+    # H.2 Reporter Comments & H.4 Sender Comments
+    if case.narratives.h_2_reporter_comments:
+        s_h2 = _el(aea, "component1", {"typeCode": "COMP"})
+        obs_h2 = _el(s_h2, "observationEvent", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs_h2, "code", {"code": "10", "codeSystem": OID_OBSERVATION_CODE, "displayName": "comment"})
+        _el(obs_h2, "value", {f"{{{XSI_NS}}}type": "ED"}, text=case.narratives.h_2_reporter_comments)
+
+    if case.narratives.h_4_sender_comments or case.medical_assessment.relatedness.rationale:
+        sender_text = case.narratives.h_4_sender_comments or (
+            f"Seriousness: {case.medical_assessment.seriousness.rationale} | "
+            f"Relatedness (WHO-UMC: {case.medical_assessment.relatedness.who_umc_category}, "
+            f"Binary: {case.medical_assessment.relatedness.binary_category}): {case.medical_assessment.relatedness.rationale} | "
+            f"Expectedness ({case.medical_assessment.expectedness.category}): {case.medical_assessment.expectedness.rationale}"
+        )
+        s_h4 = _el(aea, "component1", {"typeCode": "COMP"})
+        obs_h4 = _el(s_h4, "observationEvent", {"classCode": "OBS", "moodCode": "EVN"})
+        _el(obs_h4, "code", {"code": "10", "codeSystem": OID_OBSERVATION_CODE, "displayName": "senderComment"})
+        _el(obs_h4, "value", {f"{{{XSI_NS}}}type": "ED"}, text=sender_text)
+
+    # C.1.3 Type of Report
+    subj_rt = _el(inv, "subjectOf2", {"typeCode": "SUBJ"})
+    ic = _el(subj_rt, "investigationCharacteristic", {"classCode": "OBS", "moodCode": "EVN"})
+    _el(ic, "code", {"code": "1", "codeSystem": "2.16.840.1.113883.3.989.2.1.1.23", "displayName": "ichReportType"})
+    if sr.c_1_3_report_type:
+        _el(ic, "value", {f"{{{XSI_NS}}}type": "CE", "code": sr.c_1_3_report_type, "codeSystem": OID_REPORT_TYPE})
+    else:
+        _el(ic, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
+
+    # C.2.r Primary Source / Reporters
+    for rep in e2b.reporters:
+        ob_rep = _el(inv, "outboundRelationship", {"typeCode": "SPRT"})
+        rel_inv = _el(ob_rep, "relatedInvestigation", {"classCode": "INVSTG", "moodCode": "EVN"})
+        _el(rel_inv, "code", {"code": "2", "codeSystem": "2.16.840.1.113883.3.989.2.1.1.22", "displayName": "sourceReport"})
+        s_rep = _el(rel_inv, "subjectOf2", {"typeCode": "SUBJ"})
+        ce = _el(s_rep, "controlActEvent", {"classCode": "CACT", "moodCode": "EVN"})
+        auth = _el(ce, "author", {"typeCode": "AUT"})
+        ae_ent = _el(auth, "assignedEntity", {"classCode": "ASSIGNED"})
+        if rep.c_2_r_4_qualification:
+            _el(ae_ent, "code", {"code": rep.c_2_r_4_qualification, "codeSystem": OID_QUALIFICATION})
+        if rep.c_2_r_3_country_code:
+            addr = _el(ae_ent, "addr")
+            _el(addr, "country", text=rep.c_2_r_3_country_code.upper())
+        person = _el(ae_ent, "assignedPerson", {"classCode": "PSN", "determinerCode": "INSTANCE"})
+        if rep.c_2_r_1_2_given_name or rep.c_2_r_1_4_family_name:
+            name_el = _el(person, "name")
+            if rep.c_2_r_1_2_given_name:
+                _el(name_el, "given", text=rep.c_2_r_1_2_given_name)
+            if rep.c_2_r_1_4_family_name:
+                _el(name_el, "family", text=rep.c_2_r_1_4_family_name)
+        if rep.c_2_r_2_1_organization:
+            org = _el(ae_ent, "representedOrganization", {"classCode": "ORG", "determinerCode": "INSTANCE"})
+            _el(org, "name", text=rep.c_2_r_2_1_organization)
+
+    # C.5 Study Identification (if present)
+    st = e2b.study
+    if st.c_5_2_study_name or st.c_5_3_sponsor_study_number:
+        s_st = _el(inv, "subjectOf1", {"typeCode": "SUBJ"})
+        rs = _el(s_st, "researchStudy", {"classCode": "CLNTRL", "moodCode": "EVN"})
+        if st.c_5_3_sponsor_study_number:
+            _el(rs, "id", {"root": "2.16.840.1.113883.3.989.2.1.3.5", "extension": st.c_5_3_sponsor_study_number})
+        if st.c_5_4_study_type:
+            _el(rs, "code", {"code": st.c_5_4_study_type, "codeSystem": OID_STUDY_TYPE})
+        if st.c_5_2_study_name:
+            _el(rs, "title", text=st.c_5_2_study_name)
+
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", pretty_print=True)

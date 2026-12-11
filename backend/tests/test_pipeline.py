@@ -1,0 +1,282 @@
+"""Comprehensive unit and end-to-end tests for MRRDrafter_0.1."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+from fastapi.testclient import TestClient
+from lxml import etree
+
+from app.exporters.e2b_xml.builder import HL7_NS, build_e2b_r3_xml
+from app.exporters.e2b_xml.validator import validate_case_for_e2b_r3
+from app.exporters.mrr.docxtpl_renderer import DocxTplMRRRenderer
+from app.exporters.mrr.view_model import build_mrr_view_model
+from app.main import create_app
+from app.schemas.assessment import PubMedArticle
+from app.services.extractor import extract_case_from_pdf
+from app.services.literature_screener import run_pubmed_screening, verify_sentence_in_abstract
+from app.services.llm.base import BaseLLMProvider
+from app.services.llm.mock_provider import MockLLMProvider
+from app.services.pdf_parser import parse_sae_pdf
+from app.services.pubmed_client import PubMedClient, parse_pubmed_efetch_xml
+from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
+
+
+SAMPLE_PUBMED_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<PubmedArticleSet>
+  <PubmedArticle>
+    <MedlineCitation>
+      <PMID>39000001</PMID>
+      <Article>
+        <Journal>
+          <Title>Journal of Immunotherapy Oncology</Title>
+          <JournalIssue>
+            <PubDate><Year>2024</Year></PubDate>
+          </JournalIssue>
+        </Journal>
+        <ArticleTitle>Immune-mediated hepatitis induced by pembrolizumab in NSCLC patients.</ArticleTitle>
+        <Abstract>
+          <AbstractText Label="BACKGROUND">Immune-mediated hepatitis is a well-recognized adverse event associated with pembrolizumab therapy.</AbstractText>
+          <AbstractText Label="RESULTS">Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy.</AbstractText>
+        </Abstract>
+        <AuthorList>
+          <Author><LastName>Kim</LastName><Initials>SH</Initials></Author>
+          <Author><LastName>Lee</LastName><Initials>HJ</Initials></Author>
+        </AuthorList>
+      </Article>
+    </MedlineCitation>
+    <PubmedData>
+      <ArticleIdList>
+        <ArticleId IdType="doi">10.1000/jio.2024.001</ArticleId>
+      </ArticleIdList>
+    </PubmedData>
+  </PubmedArticle>
+</PubmedArticleSet>
+"""
+
+
+class FakePubMedClient(PubMedClient):
+    async def search_and_fetch(self, queries: list[str], max_results: int | None = None):
+        return queries[:1], parse_pubmed_efetch_xml(SAMPLE_PUBMED_XML)
+
+
+class HallucinatingLLM(BaseLLMProvider):
+    """Simulates a misbehaving LLM that invents a fake PMID and alters a quote."""
+
+    provider_name = "test_hallucinator"
+    model_name = "test"
+
+    async def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        task_name: str = "",
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "seriousness": {
+                "is_serious": True,
+                "criteria": ["Hospitalization"],
+                "rationale": "Serious event",
+                "supporting_pmids": ["39000001", "99999999_FAKE"],
+            },
+            "relatedness": {
+                "primary_scale": "WHO-UMC",
+                "who_umc_category": "Probable / Likely",
+                "binary_category": "Related",
+                "rationale": "Consistent with literature",
+                "supporting_pmids": ["39000001", "88888888_FAKE"],
+            },
+            "expectedness": {
+                "category": "Expected",
+                "reference_document": "K-Label",
+                "rationale": "Known irAE",
+                "supporting_pmids": ["39000001"],
+            },
+            "screened_articles": [
+                {
+                    "pmid": "39000001",
+                    "relevance_aspects": ["relatedness", "expectedness"],
+                    "highlighted_sentences": [
+                        {
+                            "text": "Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy.",
+                            "aspect": "relatedness",
+                        },
+                        {
+                            "text": "This completely fabricated quote never appeared in the abstract.",
+                            "aspect": "expectedness",
+                        },
+                    ],
+                    "selected_for_mrr": True,
+                },
+                {
+                    "pmid": "99999999_FAKE",
+                    "relevance_aspects": ["relatedness"],
+                    "highlighted_sentences": [{"text": "Fake text", "aspect": "relatedness"}],
+                    "selected_for_mrr": True,
+                },
+            ],
+        }
+
+
+def test_sample_pdf_generation_and_parsing():
+    pdf_bytes = generate_sample_sae_pdf()
+    assert pdf_bytes.startswith(b"%PDF")
+
+    pages, combined = parse_sae_pdf(pdf_bytes)
+    assert len(pages) >= 1
+    assert "KR-DEMO-PMS-2026-0042" in combined
+    assert "Pembrolizumab" in combined
+    assert "Alanine aminotransferase" in combined
+    assert any(len(p.tables) > 0 for p in pages)
+
+
+@pytest.mark.asyncio
+async def test_extraction_null_integrity_and_four_elements():
+    pdf_bytes = generate_sample_sae_pdf()
+    case = await extract_case_from_pdf(
+        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
+    )
+    # Valid ICSR 4 elements
+    assert case.icsr_validity.is_valid_icsr is True
+    assert case.icsr_validity.has_identifiable_patient is True
+    assert case.icsr_validity.has_suspect_drug is True
+    assert case.icsr_validity.has_adverse_event is True
+    assert case.icsr_validity.has_identifiable_reporter is True
+
+    # Data integrity: omitted fields must stay None (never guessed)
+    assert case.e2b.patient.d_2_1_birth_date is None
+    assert case.e2b.reactions[0].e_i_5_end_date is None
+    assert case.e2b.reactions[0].meddra.verified_by_reviewer is False
+    assert case.e2b.reactions[0].meddra.selected_pt_code is None
+
+    # Bilingual narratives populated
+    assert len(case.narratives.h_1_case_narrative_en) > 50
+    assert len(case.narratives.case_narrative_ko) > 50
+
+
+@pytest.mark.asyncio
+async def test_pubmed_anti_hallucination_guard():
+    pdf_bytes = generate_sample_sae_pdf()
+    case = await extract_case_from_pdf(
+        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
+    )
+    assessment = await run_pubmed_screening(
+        case, HallucinatingLLM(), pubmed_client=FakePubMedClient()
+    )
+
+    # Fake PMIDs must be completely stripped
+    returned_pmids = [a.pmid for a in assessment.pubmed.articles]
+    assert returned_pmids == ["39000001"]
+    assert "99999999_FAKE" not in assessment.seriousness.supporting_pmids
+    assert "88888888_FAKE" not in assessment.relatedness.supporting_pmids
+
+    # Fabricated sentence must be dropped; verbatim sentence must survive
+    highlights = assessment.pubmed.articles[0].highlighted_sentences
+    assert len(highlights) == 1
+    assert "Grade 3 transaminase elevation" in highlights[0].text
+    assert highlights[0].verified_in_abstract is True
+    assert verify_sentence_in_abstract("Not in abstract at all", assessment.pubmed.articles[0].abstract) is False
+
+
+@pytest.mark.asyncio
+async def test_mrr_docx_and_e2b_xml_generation():
+    pdf_bytes = generate_sample_sae_pdf()
+    case = await extract_case_from_pdf(
+        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
+    )
+    case.medical_assessment = await run_pubmed_screening(
+        case, MockLLMProvider(), pubmed_client=FakePubMedClient()
+    )
+    case.review_metadata.reviewer_name = "Dr. Reviewer"
+    case.review_metadata.approved_for_export = True
+
+    # 1. MRR .docx rendering & verification (no unrendered Jinja tags)
+    vm = build_mrr_view_model(case)
+    docx_bytes = DocxTplMRRRenderer().render(vm)
+    assert len(docx_bytes) > 5000
+
+    doc = Document(BytesIO(docx_bytes))
+    full_text = "\n".join(p.text for p in doc.paragraphs)
+    for tbl in doc.tables:
+        for row in tbl.rows:
+            full_text += "\n" + " | ".join(c.text for c in row.cells)
+
+    assert "{{" not in full_text
+    assert "{%" not in full_text
+    assert "KR-DEMO-PMS-2026-0042" in full_text
+    assert "Pembrolizumab" in full_text
+    assert "39000001" in full_text
+    assert "Probable / Likely" in full_text
+
+    # 2. E2B(R3) XML validation & HL7 v3 structure verification
+    val = validate_case_for_e2b_r3(case)
+    assert val.is_valid_for_e2b is True
+    assert val.error_count == 0
+    # MedDRA numeric code warning should be surfaced because no local dict is connected
+    assert any(i.code == "E2B-E.i.2.1" for i in val.issues)
+
+    xml_bytes = build_e2b_r3_xml(case)
+    root = etree.fromstring(xml_bytes)
+    assert root.tag == f"{{{HL7_NS}}}MCCI_IN200100UV01"
+    assert root.find(f".//{{{HL7_NS}}}PORR_IN049016UV") is not None
+    assert b"KR-DEMO-PMS-2026-0042" in xml_bytes
+    assert b"Pembrolizumab" in xml_bytes
+    assert b"WHO-UMC" in xml_bytes
+    assert b"ClinicalTrialBinary" in xml_bytes
+    assert b'nullFlavor="NI"' in xml_bytes
+
+
+def test_fastapi_end_to_end_test_mode_api():
+    app = create_app()
+    client = TestClient(app)
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+
+    # Run test mode without hitting live network in unit test
+    resp = client.post("/api/cases/test-mode?run_pubmed=false&use_mock_llm=true")
+    assert resp.status_code == 200
+    data = resp.json()
+    case_id = data["case_id"]
+    assert data["icsr_validity"]["is_valid_icsr"] is True
+
+    # HITL edit: reviewer verifies MedDRA term
+    data["e2b"]["reactions"][0]["meddra"]["verified_by_reviewer"] = True
+    data["e2b"]["reactions"][0]["meddra"]["selected_pt_name"] = "Immune-mediated hepatitis"
+    put_resp = client.put(f"/api/cases/{case_id}", json=data)
+    assert put_resp.status_code == 200
+    assert put_resp.json()["e2b"]["reactions"][0]["meddra"]["verified_by_reviewer"] is True
+
+    # Validate E2B
+    val_resp = client.get(f"/api/cases/{case_id}/validate-e2b")
+    assert val_resp.status_code == 200
+    assert val_resp.json()["is_valid_for_e2b"] is True
+
+    # Approve
+    app_resp = client.post(
+        f"/api/cases/{case_id}/approve",
+        json={"reviewer_name": "PV Medical Reviewer", "reviewer_notes": "Approved in test"},
+    )
+    assert app_resp.status_code == 200
+    assert app_resp.json()["status"] == "approved"
+
+    # Download MRR .docx
+    docx_resp = client.get(f"/api/cases/{case_id}/export/mrr-docx")
+    assert docx_resp.status_code == 200
+    assert docx_resp.content[:2] == b"PK"  # valid zip/docx magic bytes
+
+    # Download E2B(R3) .xml
+    xml_resp = client.get(f"/api/cases/{case_id}/export/e2b-xml")
+    assert xml_resp.status_code == 200
+    assert xml_resp.headers.get("X-E2B-Valid") == "true"
+    assert b"MCCI_IN200100UV01" in xml_resp.content
+
+    # Cleanup test case
+    del_resp = client.delete(f"/api/cases/{case_id}")
+    assert del_resp.status_code == 200

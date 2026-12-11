@@ -1,0 +1,89 @@
+"""Aggregate CaseRecord schema combining source PDF, E2B(R3), Assessment, Narratives, and HITL Review."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+from app.schemas.assessment import MedicalAssessment
+from app.schemas.e2b_r3 import E2BR3Data
+
+
+class ExtractedPage(BaseModel):
+    page_number: int
+    text: str
+    tables: list[list[list[str]]] = Field(default_factory=list)
+
+
+class SourceDocumentMeta(BaseModel):
+    filename: str
+    is_sample_mode: bool = False
+    page_count: int = 0
+    extracted_at: str = ""
+    llm_provider_used: str = ""
+    llm_model_used: str = ""
+    raw_pages: list[ExtractedPage] = Field(default_factory=list)
+
+
+class ICSRValidityCheck(BaseModel):
+    """Automated check for the 4 minimum criteria of a valid ICSR."""
+
+    has_identifiable_patient: bool = False
+    has_suspect_drug: bool = False
+    has_adverse_event: bool = False
+    has_identifiable_reporter: bool = False
+    is_valid_icsr: bool = False
+    missing_elements: list[str] = Field(default_factory=list)
+    summary_note: str = ""
+
+
+class FieldFlag(BaseModel):
+    """Flags missing, unclear, or verification-required fields for HITL review."""
+
+    path: str
+    label: str
+    severity: Literal["error", "warning", "info"] = "warning"
+    reason: Literal["missing", "unclear", "verification_required"] = "missing"
+    message: str
+
+
+class CaseNarratives(BaseModel):
+    """ICH Section H narratives plus Korean MRR narrative."""
+
+    h_1_case_narrative_en: str = ""
+    case_narrative_ko: str = ""
+    h_2_reporter_comments: Optional[str] = None
+    h_4_sender_comments: Optional[str] = None
+
+
+class ReviewMetadata(BaseModel):
+    field_flags: list[FieldFlag] = Field(default_factory=list)
+    reviewer_name: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    approved_for_export: bool = False
+    reviewer_notes: Optional[str] = None
+
+
+class CaseRecord(BaseModel):
+    case_id: str
+    status: Literal["extracted", "screened", "in_review", "approved"] = "extracted"
+    source_document: SourceDocumentMeta
+    icsr_validity: ICSRValidityCheck = Field(default_factory=ICSRValidityCheck)
+    e2b: E2BR3Data = Field(default_factory=E2BR3Data)
+    medical_assessment: MedicalAssessment = Field(default_factory=MedicalAssessment)
+    narratives: CaseNarratives = Field(default_factory=CaseNarratives)
+    review_metadata: ReviewMetadata = Field(default_factory=ReviewMetadata)
+
+
+class ValidationIssue(BaseModel):
+    code: str
+    path: str
+    severity: Literal["error", "warning", "info"]
+    message: str
+
+
+class ExportValidationResult(BaseModel):
+    is_valid_for_e2b: bool
+    error_count: int
+    warning_count: int
+    issues: list[ValidationIssue] = Field(default_factory=list)

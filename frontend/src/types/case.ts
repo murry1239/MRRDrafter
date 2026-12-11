@@ -1,0 +1,307 @@
+export interface ExtractedPage {
+  page_number: number;
+  text: string;
+  tables: string[][][];
+}
+
+export interface SourceDocumentMeta {
+  filename: string;
+  is_sample_mode: boolean;
+  page_count: number;
+  extracted_at: string;
+  llm_provider_used: string;
+  llm_model_used: string;
+  raw_pages: ExtractedPage[];
+}
+
+export interface ICSRValidityCheck {
+  has_identifiable_patient: boolean;
+  has_suspect_drug: boolean;
+  has_adverse_event: boolean;
+  has_identifiable_reporter: boolean;
+  is_valid_icsr: boolean;
+  missing_elements: string[];
+  summary_note: string;
+}
+
+export interface FieldFlag {
+  path: string;
+  label: string;
+  severity: 'error' | 'warning' | 'info';
+  reason: 'missing' | 'unclear' | 'verification_required';
+  message: string;
+}
+
+export interface SafetyReportInfo {
+  c_1_1_sender_case_id: string | null;
+  c_1_2_creation_date: string | null;
+  c_1_3_report_type: '1' | '2' | '3' | '4' | null;
+  c_1_4_first_received_date: string | null;
+  c_1_5_most_recent_info_date: string | null;
+  c_1_7_expedited_criteria: boolean | null;
+  c_1_8_1_worldwide_unique_case_id: string | null;
+}
+
+export interface StudyInfo {
+  c_5_2_study_name: string | null;
+  c_5_3_sponsor_study_number: string | null;
+  c_5_4_study_type: '1' | '2' | '3' | null;
+  site_id: string | null;
+  subject_id: string | null;
+}
+
+export interface ReporterInfo {
+  id: string;
+  c_2_r_1_2_given_name: string | null;
+  c_2_r_1_4_family_name: string | null;
+  c_2_r_2_1_organization: string | null;
+  c_2_r_2_2_department: string | null;
+  c_2_r_3_country_code: string | null;
+  c_2_r_4_qualification: '1' | '2' | '3' | '4' | '5' | null;
+  c_2_r_5_primary_source_for_regulatory: boolean;
+}
+
+export interface MedicalHistoryItem {
+  id: string;
+  condition_verbatim: string | null;
+  meddra_llt_name: string | null;
+  meddra_llt_code: string | null;
+  meddra_pt_name: string | null;
+  meddra_pt_code: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  continuing: boolean | null;
+  comment: string | null;
+}
+
+export interface DeathInfo {
+  d_9_1_date_of_death: string | null;
+  d_9_2_r_reported_cause: string[];
+  d_9_3_autopsy_done: boolean | null;
+}
+
+export interface PatientInfo {
+  d_1_patient_id: string | null;
+  d_2_1_birth_date: string | null;
+  d_2_2a_age_value: number | null;
+  d_2_2b_age_unit: string | null;
+  d_2_3_age_group: '1' | '2' | '3' | '4' | '5' | '6' | null;
+  d_3_body_weight_kg: number | null;
+  d_4_height_cm: number | null;
+  d_5_sex: '1' | '2' | null;
+  d_7_1_r_medical_history: MedicalHistoryItem[];
+  d_9_death: DeathInfo;
+}
+
+export interface MedDRACandidate {
+  llt_name: string;
+  llt_code: string | null;
+  pt_name: string;
+  pt_code: string | null;
+  soc_name: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  rationale: string | null;
+}
+
+export interface MedDRACoding {
+  version: string | null;
+  selected_llt_name: string | null;
+  selected_llt_code: string | null;
+  selected_pt_name: string | null;
+  selected_pt_code: string | null;
+  soc_name: string | null;
+  candidates: MedDRACandidate[];
+  coding_source: 'llm_suggested' | 'reviewer_manual' | 'local_dictionary';
+  verified_by_reviewer: boolean;
+}
+
+export interface SeriousnessCriteria {
+  death: boolean | null;
+  life_threatening: boolean | null;
+  hospitalization: boolean | null;
+  disability: boolean | null;
+  congenital_anomaly: boolean | null;
+  other_medically_important: boolean | null;
+}
+
+export interface ReactionItem {
+  id: string;
+  e_i_1_1a_verbatim_term: string | null;
+  e_i_1_1b_language: string | null;
+  meddra: MedDRACoding;
+  e_i_3_2_seriousness: SeriousnessCriteria;
+  e_i_4_start_date: string | null;
+  e_i_5_end_date: string | null;
+  e_i_7_outcome: '0' | '1' | '2' | '3' | '4' | '5' | null;
+  e_i_8_medical_confirmation: boolean | null;
+  severity_grade: string | null;
+}
+
+export interface TestResultItem {
+  id: string;
+  f_r_1_test_date: string | null;
+  f_r_2_1_test_name: string | null;
+  f_r_3_2_result_value: string | null;
+  f_r_3_3_result_unit: string | null;
+  f_r_3_4_unstructured_result: string | null;
+  f_r_4_normal_low: string | null;
+  f_r_5_normal_high: string | null;
+  f_r_6_comments: string | null;
+}
+
+export interface DrugSubstance {
+  substance_name: string | null;
+  strength_value: string | null;
+  strength_unit: string | null;
+}
+
+export interface DrugDosage {
+  dose_value: string | null;
+  dose_unit: string | null;
+  frequency_text: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  route: string | null;
+  dosage_text: string | null;
+}
+
+export interface DrugIndication {
+  verbatim: string | null;
+  meddra_pt_name: string | null;
+  meddra_pt_code: string | null;
+}
+
+export interface DrugReactionAssessment {
+  reaction_id: string;
+  time_to_onset_text: string | null;
+  dechallenge_result: string | null;
+  rechallenge_result: string | null;
+  reporter_causality: string | null;
+  company_causality_who_umc: string | null;
+  company_causality_binary: 'Related' | 'Not Related' | 'Not Assessed' | null;
+}
+
+export interface DrugItem {
+  id: string;
+  g_k_1_characterization: '1' | '2' | '3' | '4';
+  g_k_2_2_medicinal_product_name: string | null;
+  g_k_2_3_r_substances: DrugSubstance[];
+  g_k_4_r_dosage: DrugDosage[];
+  g_k_7_r_indications: DrugIndication[];
+  g_k_8_action_taken: '0' | '1' | '2' | '3' | '4' | '9' | null;
+  g_k_9_i_drug_reaction_matrix: DrugReactionAssessment[];
+}
+
+export interface E2BR3Data {
+  safety_report: SafetyReportInfo;
+  study: StudyInfo;
+  reporters: ReporterInfo[];
+  patient: PatientInfo;
+  reactions: ReactionItem[];
+  tests_and_procedures: TestResultItem[];
+  drugs: DrugItem[];
+}
+
+export type AssessmentAspect = 'seriousness' | 'relatedness' | 'expectedness';
+
+export interface HighlightedSentence {
+  text: string;
+  aspect: AssessmentAspect;
+  verified_in_abstract: boolean;
+}
+
+export interface PubMedArticle {
+  pmid: string;
+  title: string;
+  authors: string[];
+  journal: string;
+  pub_year: string;
+  doi: string | null;
+  pubmed_url: string;
+  abstract: string;
+  relevance_aspects: AssessmentAspect[];
+  relevance_summary: string | null;
+  highlighted_sentences: HighlightedSentence[];
+  selected_for_mrr: boolean;
+}
+
+export interface PubMedSearchResult {
+  queries_used: string[];
+  searched_at: string | null;
+  source_status: 'live_pubmed' | 'not_searched' | 'api_error';
+  error_message: string | null;
+  articles: PubMedArticle[];
+}
+
+export interface MedicalAssessment {
+  seriousness: {
+    is_serious: boolean | null;
+    criteria: string[];
+    rationale: string;
+    supporting_pmids: string[];
+  };
+  relatedness: {
+    primary_scale: 'WHO-UMC' | 'ClinicalTrialBinary';
+    who_umc_category: string | null;
+    binary_category: 'Related' | 'Not Related' | 'Not Assessed' | null;
+    rationale: string;
+    supporting_pmids: string[];
+  };
+  expectedness: {
+    category: 'Expected' | 'Unexpected' | 'Undetermined' | null;
+    reference_document: string | null;
+    rationale: string;
+    supporting_pmids: string[];
+  };
+  pubmed: PubMedSearchResult;
+}
+
+export interface CaseNarratives {
+  h_1_case_narrative_en: string;
+  case_narrative_ko: string;
+  h_2_reporter_comments: string | null;
+  h_4_sender_comments: string | null;
+}
+
+export interface ReviewMetadata {
+  field_flags: FieldFlag[];
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+  approved_for_export: boolean;
+  reviewer_notes: string | null;
+}
+
+export interface CaseRecord {
+  case_id: string;
+  status: 'extracted' | 'screened' | 'in_review' | 'approved';
+  source_document: SourceDocumentMeta;
+  icsr_validity: ICSRValidityCheck;
+  e2b: E2BR3Data;
+  medical_assessment: MedicalAssessment;
+  narratives: CaseNarratives;
+  review_metadata: ReviewMetadata;
+}
+
+export interface ValidationIssue {
+  code: string;
+  path: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface ExportValidationResult {
+  is_valid_for_e2b: boolean;
+  error_count: number;
+  warning_count: number;
+  issues: ValidationIssue[];
+}
+
+export interface SystemStatus {
+  app: string;
+  configured_llm_provider: string;
+  configured_llm_model: string;
+  has_active_api_key: boolean;
+  effective_mode: string;
+  pubmed_email_configured: boolean;
+  custom_mrr_template_active: boolean;
+}

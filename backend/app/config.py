@@ -1,0 +1,72 @@
+"""Application configuration loaded from environment variables (.env)."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # LLM configuration (defaults to Google Gemini free tier, matching AraBoJaPV)
+    llm_provider: Literal["gemini", "openai", "anthropic", "mock"] = Field(
+        default="gemini",
+        alias="LLM_PROVIDER",
+    )
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+
+    openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
+    openai_model: str = Field(default="gpt-4o-mini", alias="OPENAI_MODEL")
+
+    anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
+    anthropic_model: str = Field(default="claude-3-5-sonnet-latest", alias="ANTHROPIC_MODEL")
+
+    # PubMed NCBI E-utilities
+    ncbi_email: str = Field(default="mrrdrafter@example.com", alias="NCBI_EMAIL")
+    ncbi_api_key: str = Field(default="", alias="NCBI_API_KEY")
+    ncbi_tool_name: str = Field(default="MRRDrafter_0.1", alias="NCBI_TOOL_NAME")
+    pubmed_max_results: int = Field(default=8, alias="PUBMED_MAX_RESULTS")
+
+    # Server & storage
+    backend_host: str = Field(default="0.0.0.0", alias="BACKEND_HOST")
+    backend_port: int = Field(default=8000, alias="BACKEND_PORT")
+    cors_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173",
+        alias="CORS_ORIGINS",
+    )
+    data_dir: str = Field(default="./data", alias="DATA_DIR")
+    custom_mrr_template_path: str = Field(default="", alias="CUSTOM_MRR_TEMPLATE_PATH")
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def resolved_data_dir(self) -> Path:
+        path = Path(self.data_dir)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parent.parent / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def has_active_llm_key(self) -> bool:
+        if self.llm_provider == "gemini":
+            return bool(self.gemini_api_key.strip())
+        if self.llm_provider == "openai":
+            return bool(self.openai_api_key.strip())
+        if self.llm_provider == "anthropic":
+            return bool(self.anthropic_api_key.strip())
+        return False
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
