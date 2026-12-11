@@ -1,14 +1,21 @@
-"""MRRDrafter_0.1 FastAPI Backend Entry Point."""
+"""MRRDrafter_0.1 FastAPI Backend Entry Point (also serves pre-built React UI on /)."""
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes_cases import router as cases_router
 from app.api.routes_export import router as export_router
 from app.api.routes_pubmed import router as pubmed_router
 from app.config import get_settings
+
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 def create_app() -> FastAPI:
@@ -35,6 +42,21 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "MRRDrafter_0.1"}
+
+    # Serve pre-built React frontend bundle directly from FastAPI so end-users do not need Node.js
+    if STATIC_DIR.exists() and (STATIC_DIR / "index.html").exists():
+        assets_dir = STATIC_DIR / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = STATIC_DIR / full_path
+            if full_path and candidate.is_file():
+                return FileResponse(str(candidate))
+            return FileResponse(str(STATIC_DIR / "index.html"))
 
     return app
 
