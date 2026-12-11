@@ -389,6 +389,7 @@ export default function App() {
         <SourceTextDrawer
           open={drawerOpen}
           filename={activeCase.source_document.filename}
+          markdownText={activeCase.source_document.markdown_text}
           pages={activeCase.source_document.raw_pages}
           onClose={() => setDrawerOpen(false)}
         />

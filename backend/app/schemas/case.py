@@ -32,6 +32,7 @@ class SourceDocumentMeta(BaseModel):
     extracted_at: str = ""
     llm_provider_used: str = ""
     llm_model_used: str = ""
+    markdown_text: str = ""
     raw_pages: list[ExtractedPage] = Field(default_factory=list)
     deleted_rows: list[DeletedRowLog] = Field(default_factory=list)
 

@@ -246,7 +246,8 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
         saer_pdf.read_bytes(), saer_pdf.name, MockLLMProvider(), is_sample_mode=True
     )
 
-    # 1. Deleted rows (No.8 아스피린, No.9 플라빅스) must be excluded & logged
+    # 1. Markdown output & Deleted rows (No.8 아스피린, No.9 플라빅스) excluded & logged
+    assert "| --- |" in case.source_document.markdown_text
     assert len(case.source_document.deleted_rows) == 2
     active_drug_names = [d.g_k_2_2_medicinal_product_name or "" for d in case.e2b.drugs]
     assert len(active_drug_names) == 6
@@ -269,7 +270,7 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
         case, MockLLMProvider(), pubmed_client=FakePubMedClient()
     )
 
-    # 5. Render PV08B-V03 base-template .docx & verify header/footer/checkboxes/no Fabry leftover
+    # 5. Render PV08B-V03 base-template .docx & verify header/footer/checkboxes/fonts/no Fabry leftover
     fname = build_mrr_filename(case)
     assert fname.startswith("(MRR) ID-ATO-OS02_") and fname.endswith("_Chest pain_draft.docx")
 
@@ -289,8 +290,13 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
     assert "ID-ATO-OS02" in ht.rows[2].cells[1].text
     assert "#016" in ht.rows[1].cells[3].text
 
-    # Checkboxes properly toggled (Hospitalization = 1, Death = 0, Not Related / Unlikely = 1)
+    # Mixed typography check: English runs -> Arial, Korean/digit runs -> 맑은 고딕
     t0 = doc.tables[0]
+    subj_runs = t0.rows[13].cells[1].paragraphs[0].runs
+    assert any(r.text == "Female" and r.font.name == "Arial" for r in subj_runs)
+    assert any("만76세" in r.text and r.font.name == "맑은 고딕" for r in subj_runs)
+
+    # Checkboxes properly toggled (Hospitalization = 1, Death = 0, Not Related / Unlikely = 1)
     ser_cbs = t0.rows[5].cells[2]._tc.xpath(".//w:checkBox")
     assert ser_cbs[0].find(f"{{{W_NS}}}checked").get(f"{{{W_NS}}}val") == "0"
     assert ser_cbs[2].find(f"{{{W_NS}}}checked").get(f"{{{W_NS}}}val") == "1"
@@ -307,7 +313,7 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
     assert "파브리" not in ae_eval_text
     assert "39000001" in ae_eval_text
 
-    # 6. Validate & build E2B(R3) XML
+    # 6. Validate & build E2B(R3) XML with inline field comments
     val = validate_case_for_e2b_r3(case)
     assert val.is_valid_for_e2b is True
     xml_bytes = build_e2b_r3_xml(case)
@@ -320,6 +326,14 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
     assert b'code="042"' in xml_bytes  # IV
     assert b'value="195005"' in xml_bytes  # Partial DOB
     assert b"Insignificant stenosis" in xml_bytes
+    # Inline E2B(R3) XML comments present below populated elements
+    assert b"<!--G.k.1.2: Drug Identifier-->" in xml_bytes
+    assert b"<!--G.k.2.2: Medicinal Product Name as Reported by the Primary Source-->" in xml_bytes
+    assert b"<!--G.k.2.3.r.1: Substance / Specified Substance Name-->" in xml_bytes
+    assert b"<!--G.k.4.r.8: Dosage Text-->" in xml_bytes
+    assert b"<!--G.k.4.r.4: Date and Time of Start of Drug-->" in xml_bytes
+    assert b"<!--C.1.1: Sender's (case) Safety Report Unique Identifier-->" in xml_bytes
+    assert b"<!--E.i.1.1a: Reaction / Event as Reported by the Primary Source-->" in xml_bytes
 
 
 def test_fastapi_end_to_end_test_mode_api():

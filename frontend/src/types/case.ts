@@ -19,6 +19,7 @@ export interface SourceDocumentMeta {
   extracted_at: string;
   llm_provider_used: string;
   llm_model_used: string;
+  markdown_text?: string;
   raw_pages: ExtractedPage[];
   deleted_rows: DeletedRowLog[];
 }

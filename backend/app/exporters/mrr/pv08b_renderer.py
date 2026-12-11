@@ -2,11 +2,12 @@
 
 Loads the provided PV08B-V03 Word file directly as a base template so that
 headers (title, 3x4 metadata table), footers (logo, Confidential and Proprietary,
-PV08B-V03, Effective Date: 2021/05/31, page numbers), table borders, and fonts
+PV08B-V03, Effective Date: 2021/05/31, page numbers), table borders, and layout
 are preserved 100% intact.
 
-Legacy Word form checkboxes (`<w:ffData><w:checkBox>`) in Body Table 0 and
-Body Table 2 are toggled directly via lxml (`<w:default>` and `<w:checked>`).
+Typography policy (3rd spec):
+- Korean characters and digits (0-9): 맑은 고딕 (Malgun Gothic)
+- English alphabetic letters (A-Z, a-z): Arial
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Optional
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt
 from lxml import etree
 
@@ -29,6 +32,10 @@ from app.services.cdms_parser import compute_target_date_plus_days
 
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+FONT_KO_NUM = "맑은 고딕"
+FONT_EN = "Arial"
+
+_MIXED_TOKEN_RE = re.compile(r"[A-Za-z]+|[^A-Za-z]+")
 
 OUTCOME_KO_LABELS = {
     "1": "회복됨",
@@ -56,7 +63,6 @@ def find_pv08b_base_template() -> Optional[Path]:
     if custom and Path(custom).exists():
         return Path(custom)
 
-    # Search workspace root `templates/mrr/`
     repo_root = Path(__file__).resolve().parents[4]
     mrr_dir = repo_root / "templates" / "mrr"
     if mrr_dir.exists():
@@ -64,6 +70,41 @@ def find_pv08b_base_template() -> Optional[Path]:
         if candidates:
             return candidates[0]
     return None
+
+
+def _apply_run_rfonts(run, ascii_font: str, east_asia_font: str) -> None:
+    run.font.name = ascii_font
+    rpr = run._r.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    rfonts.set(qn("w:ascii"), ascii_font)
+    rfonts.set(qn("w:hAnsi"), ascii_font)
+    rfonts.set(qn("w:eastAsia"), east_asia_font)
+    rfonts.set(qn("w:cs"), ascii_font)
+
+
+def _add_mixed_font_runs(
+    paragraph,
+    text: str,
+    *,
+    font_size: Optional[Pt] = Pt(9),
+    bold: Optional[bool] = None,
+) -> None:
+    """Split text into runs so English letters use Arial and Korean + digits use 맑은 고딕."""
+    if not text:
+        return
+    for seg in _MIXED_TOKEN_RE.findall(text):
+        run = paragraph.add_run(seg)
+        if re.fullmatch(r"[A-Za-z]+", seg):
+            _apply_run_rfonts(run, FONT_EN, FONT_KO_NUM)
+        else:
+            _apply_run_rfonts(run, FONT_KO_NUM, FONT_KO_NUM)
+        if font_size is not None:
+            run.font.size = font_size
+        if bold is not None:
+            run.bold = bold
 
 
 def _fmt_slash_date(val: str | None) -> str:
@@ -107,72 +148,59 @@ def _set_checkbox_state(cb_elem: etree._Element, checked: bool) -> None:
 
 
 def _set_cell_simple_text(cell, text: str) -> None:
-    """Replace text of a simple cell while preserving the first paragraph's font/run style."""
-    if not cell.paragraphs:
-        cell.text = text
-        return
-    p0 = cell.paragraphs[0]
-    # Preserve run formatting from first non-empty run if present
-    font_name = None
-    font_size = None
+    """Replace text of a cell using mixed fonts (KO/digits=맑은 고딕, EN=Arial) while keeping base size/bold."""
+    font_size = Pt(9)
     bold = None
-    for r in p0.runs:
-        if r.font.name:
-            font_name = r.font.name
-        if r.font.size:
-            font_size = r.font.size
-        if r.bold is not None:
-            bold = r.bold
-        break
-
-    # Remove extra paragraphs
-    for extra_p in cell.paragraphs[1:]:
-        extra_p._element.getparent().remove(extra_p._element)
-    p0.text = ""
-    run = p0.add_run(text)
-    if font_name:
-        run.font.name = font_name
-    if font_size:
-        run.font.size = font_size
-    if bold is not None:
-        run.bold = bold
+    if cell.paragraphs:
+        p0 = cell.paragraphs[0]
+        for r in p0.runs:
+            if r.font.size:
+                font_size = r.font.size
+            if r.bold is not None:
+                bold = r.bold
+            break
+        for extra_p in cell.paragraphs[1:]:
+            extra_p._element.getparent().remove(extra_p._element)
+        p0.text = ""
+        lines = text.splitlines() if text else [""]
+        _add_mixed_font_runs(p0, lines[0], font_size=font_size, bold=bold)
+        for line in lines[1:]:
+            p_new = cell.add_paragraph()
+            _add_mixed_font_runs(p_new, line, font_size=font_size, bold=bold)
+    else:
+        p0 = cell.add_paragraph()
+        _add_mixed_font_runs(p0, text, font_size=font_size, bold=bold)
 
 
 def _replace_text_after_last_checkbox(paragraph, new_tail_text: str) -> None:
-    """Keep checkbox form field XML intact in a paragraph and replace only trailing text runs."""
-    # Find index of last fldChar (end of checkbox)
+    """Keep checkbox form field XML intact in a paragraph and replace trailing text using mixed fonts."""
     runs = list(paragraph.runs)
     last_fld_idx = -1
+    font_size = Pt(9)
     for i, r in enumerate(runs):
+        if r.font.size:
+            font_size = r.font.size
         if r._r.xpath(".//w:fldChar") or r._r.xpath(".//w:instrText"):
             last_fld_idx = i
     if last_fld_idx == -1:
-        paragraph.text = new_tail_text
+        paragraph.text = ""
+        _add_mixed_font_runs(paragraph, new_tail_text, font_size=font_size)
         return
-    # Update first run after checkbox, clear the rest
-    tail_runs = runs[last_fld_idx + 1 :]
-    if tail_runs:
-        tail_runs[0].text = new_tail_text
-        for tr in tail_runs[1:]:
-            tr.text = ""
-    else:
-        paragraph.add_run(new_tail_text)
+    # Remove trailing runs cleanly and append freshly styled mixed-font runs
+    for tr in runs[last_fld_idx + 1 :]:
+        tr._r.getparent().remove(tr._r)
+    _add_mixed_font_runs(paragraph, new_tail_text, font_size=font_size)
 
 
 def _set_paragraph_lines(cell, lines: list[tuple[str, bool]]) -> None:
-    """Populate a multiline text cell (like Subject/AE/Evaluation) with styled paragraphs."""
-    # Capture base font settings from existing paragraph
-    base_font = "맑은 고딕"
+    """Populate a multiline text cell with mixed-font paragraphs (KO/num=맑은 고딕, EN=Arial)."""
     base_size = Pt(9)
     if cell.paragraphs:
         for r in cell.paragraphs[0].runs:
-            if r.font.name:
-                base_font = r.font.name
             if r.font.size:
                 base_size = r.font.size
             break
 
-    # Clear all paragraphs (preserving no nested tables here)
     for p in list(cell.paragraphs):
         p._element.getparent().remove(p._element)
 
@@ -180,14 +208,11 @@ def _set_paragraph_lines(cell, lines: list[tuple[str, bool]]) -> None:
         p = cell.add_paragraph()
         p.paragraph_format.space_before = Pt(1)
         p.paragraph_format.space_after = Pt(2)
-        run = p.add_run(text)
-        run.font.name = base_font
-        run.font.size = base_size
-        run.bold = is_bold
+        _add_mixed_font_runs(p, text, font_size=base_size, bold=is_bold)
 
 
 def build_mrr_filename(case: CaseRecord) -> str:
-    """Build output filename per 2nd spec: (MRR) {ProtocolNo}_{SubjectNo}_{AESeq}_{AETerm_EN}_draft.docx."""
+    """Build output filename: (MRR) {ProtocolNo}_{SubjectNo}_{AESeq}_{AETerm_EN}_draft.docx."""
     e2b = case.e2b
     protocol = (e2b.study.c_5_3_sponsor_study_number or case.case_id).strip()
     subj = (e2b.study.subject_id or e2b.patient.d_1_patient_id or "000-000").strip()
@@ -201,7 +226,6 @@ def build_mrr_filename(case: CaseRecord) -> str:
     ).strip()
 
     def _clean(part: str) -> str:
-        # Remove characters illegal in file paths/HTTP headers while preserving readable spaces/hyphens
         cleaned = re.sub(r'[<>:"/\\|?*]+', "", part)
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
         return cleaned or "NA"
@@ -210,10 +234,9 @@ def build_mrr_filename(case: CaseRecord) -> str:
 
 
 def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None) -> bytes:
-    """Render CaseRecord into the official PV08B-V03 base Word template."""
+    """Render CaseRecord into the official PV08B-V03 base Word template with 맑은 고딕 + Arial typography."""
     base_path = template_path or find_pv08b_base_template()
     if not base_path or not base_path.exists():
-        # Graceful fallback to v0.1 docxtpl template if base PV08B-V03 file is absent
         return DocxTplMRRRenderer().render(build_mrr_view_model(case))
 
     doc = Document(str(base_path))
@@ -227,9 +250,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     concom_drugs = [d for d in e2b.drugs if d.g_k_1_characterization == "2"]
     primary_suspect = suspect_drugs[0] if suspect_drugs else (e2b.drugs[0] if e2b.drugs else None)
 
-    # =========================================================================
     # 1. HEADER TABLE (3x4, repeats on every page)
-    # =========================================================================
     if doc.sections and doc.sections[0].header.tables:
         ht = doc.sections[0].header.tables[0]
         is_solicited = sr.report_source == "solicited" or bool(st.c_5_3_sponsor_study_number)
@@ -253,12 +274,9 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
             pi_display = _deidentify_name(pi_display)
         _set_cell_simple_text(ht.rows[2].cells[3], pi_display or "미기재")
 
-    # =========================================================================
     # 2. BODY TABLE 0 — Section A. Subject / Event Identification
-    # =========================================================================
     t0 = doc.tables[0]
 
-    # Row 0: Initial vs Follow up checkboxes
     r0_cbs = t0.rows[0].cells[0].paragraphs[0]._p.xpath(".//w:checkBox")
     is_fu = sr.report_category == "followup"
     if len(r0_cbs) >= 2:
@@ -270,7 +288,6 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
                 f" Follow up ( {sr.followup_number} )",
             )
 
-    # Row 1: Awareness Date of Ildong & Management No.
     aware_sponsor = sr.sponsor_awareness_date or sr.investigator_awareness_date or sr.c_1_4_first_received_date
     aware_prefix = f"Follow up ({sr.followup_number or '1'})" if is_fu else "Initial"
     _set_cell_simple_text(t0.rows[1].cells[2], f"{aware_prefix}: {_fmt_slash_date(aware_sponsor)}")
@@ -279,13 +296,11 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         sr.management_no or sr.c_1_1_sender_case_id or case.case_id,
     )
 
-    # Row 2: Subject No. / Initials
     subj_disp = pt.d_1_patient_id or (
         f"{st.subject_id or '미기재'} / {st.subject_initials or '미기재'}"
     )
     _set_cell_simple_text(t0.rows[2].cells[2], subj_disp)
 
-    # Row 3: AE Term (English term inside [[...]] or MedDRA PT)
     ae_en = (
         (rx.term_en if rx else None)
         or (rx.meddra.selected_pt_name if rx else None)
@@ -293,8 +308,6 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         or "미기재"
     )
     _set_cell_simple_text(t0.rows[3].cells[2], ae_en)
-
-    # Row 4: Onset Date (YYYY/MM/DD)
     _set_cell_simple_text(t0.rows[4].cells[2], _fmt_slash_date(rx.e_i_4_start_date if rx else None))
 
     # Row 5: SAE Criteria (6 legacy checkboxes)
@@ -360,7 +373,6 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         _set_checkbox_state(r9_ref_cbs[0], ma.expectedness.reference_type == "IB")
         _set_checkbox_state(r9_ref_cbs[1], ma.expectedness.reference_type == "Product Information")
         _set_checkbox_state(r9_ref_cbs[2], ma.expectedness.reference_type == "Other")
-        # Update Product Information date & Other text cleanly
         pi_date = ma.expectedness.product_info_update_date or "최신 허가사항"
         _replace_text_after_last_checkbox(
             t0.rows[9].cells[6].paragraphs[1],
@@ -378,7 +390,6 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     if len(r10_cbs) >= 2:
         _set_checkbox_state(r10_cbs[0], rt.regulatory_applicable)
         _set_checkbox_state(r10_cbs[1], not rt.regulatory_applicable)
-        # Update agency name inside runs if customized
         for r in t0.rows[10].cells[2].paragraphs[0].runs:
             if "MFDS" in r.text and rt.regulatory_agency:
                 r.text = r.text.replace("MFDS", rt.regulatory_agency)
@@ -397,9 +408,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
             f" Quarterly  (Target date : {rt.target_date_quarterly or ''})",
         )
 
-    # =========================================================================
     # 3. BODY TABLE 0 — Comments Sub-Rows (Rows 13, 14, 15, 16)
-    # =========================================================================
 
     # Row 13: Subject 정보
     age_txt = f"만{int(pt.d_2_2a_age_value)}세" if pt.d_2_2a_age_value is not None else "연령 미기재"
@@ -419,7 +428,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         subj_lines.append(("- 특이 병력 미기재", False))
     _set_paragraph_lines(t0.rows[13].cells[1], subj_lines)
 
-    # Row 14: AE 정보 (active drugs only; deleted strikethrough drugs excluded!)
+    # Row 14: AE 정보
     inv_aw = _fmt_dash_date(sr.investigator_awareness_date or sr.c_1_4_first_received_date)
     spon_aw = _fmt_dash_date(sr.sponsor_awareness_date or sr.investigator_awareness_date or sr.c_1_4_first_received_date)
     ae_info_lines: list[tuple[str, bool]] = [
@@ -453,13 +462,11 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         ae_info_lines.append(("- 병용약물 없음", False))
     _set_paragraph_lines(t0.rows[14].cells[1], ae_info_lines)
 
-    # Row 15: AE 발현 경위 및 경과 (timeline + nested Lab table + outcome/investigator opinion)
+    # Row 15: AE 발현 경위 및 경과 (timeline + nested Lab table + bottom summary)
     r15_cell = t0.rows[15].cells[1]
     nested_tbl_el = None
     if r15_cell.tables:
-        # Clone and update existing 5-column nested table so exact styling/widths remain intact
         nested_tbl = r15_cell.tables[0]
-        # Keep header row (row 0) and first data row template (row 1), remove extra template rows
         template_row_el = copy.deepcopy(nested_tbl.rows[1]._tr) if len(nested_tbl.rows) > 1 else None
         for r_old in list(nested_tbl.rows[1:]):
             nested_tbl._tbl.remove(r_old._tr)
@@ -493,7 +500,6 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
 
         nested_tbl_el = copy.deepcopy(nested_tbl._tbl)
 
-    # Rebuild Row 15 cell body: timeline bullets -> nested lab table -> bottom summary
     for child in list(r15_cell._tc):
         if child.tag in (f"{{{W_NS}}}p", f"{{{W_NS}}}tbl"):
             r15_cell._tc.remove(child)
@@ -502,10 +508,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         p = cell.add_paragraph()
         p.paragraph_format.space_before = Pt(1)
         p.paragraph_format.space_after = Pt(2)
-        run = p.add_run(text)
-        run.font.name = "맑은 고딕"
-        run.font.size = Pt(9)
-        run.bold = bold
+        _add_mixed_font_runs(p, text, font_size=Pt(9), bold=bold)
 
     timeline = (rx.clinical_course_timeline if rx else []) or []
     if timeline:
@@ -526,7 +529,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     if inv_op:
         _append_p(r15_cell, f"(연구자 의견: {inv_op})")
 
-    # Row 16: AE 평가 (Strictly dynamic PubMed literature + references + causality + expectedness)
+    # Row 16: AE 평가
     eval_lines: list[tuple[str, bool]] = [("[문헌조사]", True)]
     selected_arts = [a for a in ma.pubmed.articles if a.selected_for_mrr]
 
@@ -567,9 +570,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
 
     _set_paragraph_lines(t0.rows[16].cells[1], eval_lines)
 
-    # =========================================================================
     # 4. BODY TABLE 1 — Prepared by (CSA)
-    # =========================================================================
     sec_b = ma.section_b_review
     if len(doc.tables) > 1:
         t1 = doc.tables[1]
@@ -578,9 +579,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         if case.review_metadata.reviewed_at:
             _set_cell_simple_text(t1.rows[0].cells[4], _fmt_slash_date(case.review_metadata.reviewed_at[:10]))
 
-    # =========================================================================
-    # 5. BODY TABLE 2 — Section B. Medical Review (independently editable in HITL)
-    # =========================================================================
+    # 5. BODY TABLE 2 — Section B. Medical Review
     if len(doc.tables) > 2:
         t2 = doc.tables[2]
         b_who = sec_b.who_umc_category or ma.relatedness.who_umc_category
@@ -633,9 +632,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
                 sec_b.comments or case.review_metadata.reviewer_notes or "",
             )
 
-    # =========================================================================
     # 6. BODY TABLES 3 & 4 — Reviewed and approved by (CSM / Head of CDG)
-    # =========================================================================
     if len(doc.tables) > 3 and sec_b.reviewed_by_csm:
         _set_cell_simple_text(doc.tables[3].rows[0].cells[0], sec_b.reviewed_by_csm)
     if len(doc.tables) > 4 and sec_b.approved_by_head:

@@ -221,17 +221,29 @@ def parse_sae_pdf_detailed(pdf_bytes: bytes) -> Tuple[list[ExtractedPage], list[
 
     combined_blocks: list[str] = []
     for p in pages:
-        block_lines = [f"=== PAGE {p.page_number} ===", p.text]
+        block_lines = [f"## Page {p.page_number}", "", p.text]
         for t_idx, table in enumerate(p.tables, start=1):
-            block_lines.append(f"\n[Active Table {p.page_number}.{t_idx}]")
-            for row in table:
-                block_lines.append(" | ".join(row))
+            if not table:
+                continue
+            col_count = max(len(r) for r in table)
+            block_lines.append("")
+            block_lines.append(f"### Table {p.page_number}.{t_idx}")
+            for r_i, row in enumerate(table):
+                padded = [(c.replace("|", "\\|") if c else "") for c in row] + [""] * (col_count - len(row))
+                block_lines.append("| " + " | ".join(padded) + " |")
+                if r_i == 0:
+                    block_lines.append("| " + " | ".join(["---"] * col_count) + " |")
         combined_blocks.append("\n".join(block_lines))
 
     if deleted_rows:
-        del_lines = ["=== EXCLUDED DELETED ROWS (DO NOT INCLUDE IN EXTRACTION) ==="]
+        del_lines = [
+            "## EXCLUDED DELETED ROWS (Strikethrough / Pink Shaded — DO NOT EXTRACT)",
+            "",
+        ]
         for dr in deleted_rows:
-            del_lines.append(f"Page {dr.page_number} [{dr.section}] No.{dr.row_no}: {' | '.join(dr.raw_cells)}")
+            del_lines.append(
+                f"- Page {dr.page_number} [{dr.section}] No.{dr.row_no}: {' | '.join(dr.raw_cells)} ({dr.reason})"
+            )
         combined_blocks.append("\n".join(del_lines))
 
     return pages, deleted_rows, "\n\n".join(combined_blocks)

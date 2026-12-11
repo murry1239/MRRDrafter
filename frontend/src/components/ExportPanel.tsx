@@ -32,6 +32,19 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
   const [reviewerNotes, setReviewerNotes] = useState(
     caseRecord.review_metadata.reviewer_notes || '',
   );
+  const [xmlPreview, setXmlPreview] = useState<string | null>(null);
+  const [loadingXml, setLoadingXml] = useState(false);
+
+  const loadXmlPreview = async () => {
+    setLoadingXml(true);
+    try {
+      const resp = await fetch(api.e2bXmlUrl(caseRecord.case_id));
+      const text = await resp.text();
+      setXmlPreview(text);
+    } finally {
+      setLoadingXml(false);
+    }
+  };
 
   const approved = caseRecord.review_metadata.approved_for_export;
 
@@ -45,7 +58,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
               1. 의학 검토자 확인 및 승인 (HITL Reviewer Sign-Off)
             </h3>
             <p className="text-xs text-slate-500">
-              추출 필드, MedDRA 용어, PubMed 근거 문헌, 3요소 평가, 영문/국문 Narrative를 확인한 뒤 승인하세요.
+              추출된 E2B(R3) 필드, MedDRA 용어, PubMed 근거 문헌, 3요소 평가 및 Section B를 확인한 뒤 승인하세요.
             </p>
           </div>
           {approved && (
@@ -96,7 +109,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700"
           >
             <FileDown className="h-4 w-4" />
-            MRR Draft (.docx) 다운로드
+            MRR Draft (.docx · PV08B-V03) 다운로드
           </a>
 
           <a
@@ -106,8 +119,44 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             <FileCode2 className="h-4 w-4" />
             SafetyDB ICH E2B(R3) (.xml) 다운로드
           </a>
+
+          <button
+            type="button"
+            disabled={loadingXml}
+            onClick={() => void loadXmlPreview()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <FileCode2 className="h-3.5 w-3.5 text-indigo-600" />
+            {loadingXml ? 'XML 불러오는 중...' : 'E2B(R3) XML 세부 항목 미리보기'}
+          </button>
         </div>
       </section>
+
+      {/* Live Annotated E2B(R3) XML Preview */}
+      {xmlPreview !== null && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                ICH E2B(R3) XML 미리보기 (세부 항목 주석 포함)
+              </h3>
+              <p className="text-xs text-slate-500">
+                각 입력 데이터 바로 아래에 ICH E2B(R3) 항목 코드 및 설명 주석(&lt;!--G.k.2.2: ...--&gt;)이 함께 출력됩니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setXmlPreview(null)}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              닫기
+            </button>
+          </div>
+          <pre className="max-h-[480px] overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-emerald-200">
+            {xmlPreview}
+          </pre>
+        </section>
+      )}
 
       {/* Pre-export E2B(R3) XML Validation Report */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -117,7 +166,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
               2. ICH E2B(R3) XML 필수 태그 사전 검증 로그
             </h3>
             <p className="text-xs text-slate-500">
-              누락된 필수값이나 미확정 MedDRA 코드는 경고 로그로 표시되며, XML에는 표준 `nullFlavor`로 안전하게 처리됩니다.
+              누락된 필수값이나 미확정 MedDRA 코드는 경고 로그로 표시되며, XML에는 표준 nullFlavor로 안전하게 처리됩니다.
             </p>
           </div>
           <button
