@@ -576,3 +576,46 @@ def test_second_edc_layout_and_88_concomitant_drugs():
     assert "병용약물88정" in chunks[-1]
 
 
+@pytest.mark.asyncio
+async def test_pubmed_screening_llm_resilience_and_bad_pdf_json_error():
+    """Verify non-exact LLM enum values or LLM failure during PubMed screening never crash upload,
+    and corrupted PDF uploads return structured JSON errors instead of plain-text 500."""
+
+    class NonStandardEnumLLM(BaseLLMProvider):
+        provider_name = "test_weird"
+        model_name = "test"
+
+        async def generate_json(self, system_prompt, user_prompt, *, task_name="", context=None):
+            return {
+                "seriousness": {"is_serious": True, "criteria": ["Hospitalization"], "rationale": "Serious"},
+                "relatedness": {
+                    "primary_scale": "WHO-UMC",
+                    "who_umc_category": "Probable",  # Non-exact variant (missing '/ Likely')
+                    "binary_category": "Unrelated",  # Non-exact variant (instead of 'Not Related')
+                    "rationale": "Normalized safely",
+                },
+                "expectedness": {"category": "Unlisted", "rationale": "Normalized safely"},
+                "screened_articles": [],
+            }
+
+    pdf_bytes = generate_sample_sae_pdf()
+    case = await extract_case_from_pdf(
+        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
+    )
+    ma = await run_pubmed_screening(case, NonStandardEnumLLM(), pubmed_client=FakePubMedClient())
+    assert ma.relatedness.who_umc_category == "Probable / Likely"
+    assert ma.relatedness.binary_category == "Not Related"
+    assert ma.expectedness.category == "Unexpected"
+
+    # Malformed PDF upload must return clean JSON detail (HTTP 422), never plain-text 500
+    app = create_app()
+    client = TestClient(app)
+    bad_resp = client.post(
+        "/api/cases/upload?run_pubmed=false&use_mock_llm=true",
+        files={"file": ("corrupt.pdf", b"not-a-real-pdf", "application/pdf")},
+    )
+    assert bad_resp.status_code == 422
+    assert "detail" in bad_resp.json()
+
+
+

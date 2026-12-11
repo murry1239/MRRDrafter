@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes_cases import router as cases_router
@@ -35,6 +36,14 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-E2B-Valid", "X-E2B-Error-Count", "X-E2B-Warning-Count", "Content-Disposition"],
     )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"서버 처리 오류 ({type(exc).__name__}): {exc}"},
+        )
 
     app.include_router(cases_router)
     app.include_router(pubmed_router)

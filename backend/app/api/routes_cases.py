@@ -91,12 +91,25 @@ async def upload_sae_pdf(
         raise HTTPException(status_code=400, detail="업로드된 PDF 파일이 비어 있습니다.")
 
     llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
-    case = await extract_case_from_pdf(pdf_bytes, file.filename, llm, is_sample_mode=False)
+    try:
+        case = await extract_case_from_pdf(pdf_bytes, file.filename, llm, is_sample_mode=False)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"PDF 파싱/추출 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
+        ) from exc
+
     repo.save_upload(case.case_id, file.filename, pdf_bytes)
 
     if run_pubmed:
-        case.medical_assessment = await run_pubmed_screening(case, llm)
-        case.status = "screened"
+        try:
+            case.medical_assessment = await run_pubmed_screening(case, llm)
+            case.status = "screened"
+        except Exception as exc:
+            case.medical_assessment.pubmed.source_status = "api_error"
+            case.medical_assessment.pubmed.error_message = f"PubMed 스크리닝 중 오류 발생: {exc}"
 
     repo.save(case)
     return case

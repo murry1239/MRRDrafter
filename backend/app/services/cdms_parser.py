@@ -809,7 +809,7 @@ def parse_cdms_9block_saer(
             headers = tbl[header_idx]
             last_lab_headers = headers
             data_rows = tbl[header_idx + 1 :]
-        elif last_lab_headers and len(tbl[0]) == len(last_lab_headers) and re.search(r"\d{4}-\d{2}-\d{2}", " ".join(tbl[0])):
+        elif last_lab_headers and tbl and len(tbl[0]) == len(last_lab_headers) and re.search(r"\d{4}-\d{2}-\d{2}", " ".join(tbl[0])):
             headers = last_lab_headers
             data_rows = tbl
         else:

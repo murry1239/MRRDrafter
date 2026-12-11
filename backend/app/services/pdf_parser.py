@@ -146,6 +146,56 @@ def _is_blank_or_checkbox_only_row(cells: list[str]) -> bool:
     return len(meaningful) == 0
 
 
+def _extract_page_deletion_markers_from_doc(
+    fitz_doc: object | None, page_index: int
+) -> tuple[list[tuple[float, float, float, float]], list[tuple[float, float, float, float]]]:
+    pink_rects: list[tuple[float, float, float, float]] = []
+    strike_rects: list[tuple[float, float, float, float]] = []
+    if fitz_doc is None:
+        return pink_rects, strike_rects
+    try:
+        if page_index >= len(fitz_doc):  # type: ignore[arg-type]
+            return pink_rects, strike_rects
+        page = fitz_doc[page_index]  # type: ignore[index]
+        text_spans: list[tuple[float, float, float, float]] = []
+        for block in page.get_text("dict").get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines", []):
+                for span in line.get("spans", []):
+                    if span.get("text", "").strip():
+                        bbox = span.get("bbox")
+                        if bbox:
+                            text_spans.append(tuple(bbox))
+
+        for d in page.get_drawings():
+            rect = d.get("rect")
+            if not rect:
+                continue
+            fill = d.get("fill")
+            color = d.get("color")
+            w = rect.width
+            h = rect.height
+            if h >= 10.0 and w >= 10.0 and _is_pink_or_red_fill(fill):
+                pink_rects.append((rect.x0, rect.y0, rect.x1, rect.y1))
+
+            if 0.4 <= h <= 2.2 and w >= 10.0:
+                c = fill or color
+                if c and len(c) >= 3 and max(c) < 0.75:
+                    line_y = (rect.y0 + rect.y1) / 2.0
+                    for sx0, sy0, sx1, sy1 in text_spans:
+                        sh = sy1 - sy0
+                        if sh < 4.0:
+                            continue
+                        horiz_overlap = min(rect.x1, sx1) - max(rect.x0, sx0)
+                        if horiz_overlap >= 6.0 and (sy0 + 0.2 * sh) <= line_y <= (sy1 - 0.2 * sh):
+                            strike_rects.append((rect.x0, rect.y0, rect.x1, rect.y1))
+                            break
+    except Exception:
+        return [], []
+    return pink_rects, strike_rects
+
+
 def parse_sae_pdf_detailed(pdf_bytes: bytes) -> Tuple[list[ExtractedPage], list[DeletedRowLog], str]:
     """Extract per-page text, active tables (deleted/blank rows removed), deleted_rows log, and combined markdown."""
     pages: list[ExtractedPage] = []
@@ -154,70 +204,93 @@ def parse_sae_pdf_detailed(pdf_bytes: bytes) -> Tuple[list[ExtractedPage], list[
 
     section_re = re.compile(r"^([A-H]\.\s*[^\n]+|연구책임자\s*서명)")
 
-    with pdfplumber.open(BytesIO(pdf_bytes)) as pdf:
-        for idx, page in enumerate(pdf.pages, start=1):
-            raw_text = clean_pdf_text(page.extract_text(layout=False) or "")
-            if not raw_text and fitz is not None:
-                with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-                    if idx - 1 < len(doc):
-                        raw_text = clean_pdf_text(doc[idx - 1].get_text("text") or "")
+    fitz_doc = None
+    if fitz is not None:
+        try:
+            fitz_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        except Exception:
+            fitz_doc = None
 
-            pink_rects, strike_rects = _extract_page_deletion_markers(pdf_bytes, idx - 1)
+    try:
+        with pdfplumber.open(BytesIO(pdf_bytes)) as pdf:
+            for idx, page in enumerate(pdf.pages, start=1):
+                try:
+                    raw_text = clean_pdf_text(page.extract_text(layout=False) or "")
+                except Exception:
+                    raw_text = ""
+                if not raw_text and fitz_doc is not None and idx - 1 < len(fitz_doc):
+                    try:
+                        raw_text = clean_pdf_text(fitz_doc[idx - 1].get_text("text") or "")
+                    except Exception:
+                        raw_text = ""
 
-            cleaned_tables: list[list[list[str]]] = []
-            found_tables = page.find_tables() or []
+                pink_rects, strike_rects = _extract_page_deletion_markers_from_doc(fitz_doc, idx - 1)
 
-            for tbl_obj in found_tables:
-                raw_rows = tbl_obj.extract() or []
-                row_objs = tbl_obj.rows or []
-                active_rows: list[list[str]] = []
+                cleaned_tables: list[list[list[str]]] = []
+                try:
+                    found_tables = page.find_tables() or []
+                except Exception:
+                    found_tables = []
 
-                for r_i, raw_row in enumerate(raw_rows):
-                    cells = [repair_wrapped_cell(c) for c in raw_row]
-                    if _is_blank_or_checkbox_only_row(cells):
+                for tbl_obj in found_tables:
+                    try:
+                        raw_rows = tbl_obj.extract() or []
+                        row_objs = tbl_obj.rows or []
+                    except Exception:
                         continue
+                    active_rows: list[list[str]] = []
 
-                    first_nonempty = next((c for c in cells if c), "")
-                    sm = section_re.match(first_nonempty)
-                    if sm:
-                        current_section = sm.group(1).strip()
-
-                    row_bbox = row_objs[r_i].bbox if r_i < len(row_objs) else None
-                    if row_bbox:
-                        is_del, reason = _is_row_deleted(row_bbox, pink_rects, strike_rects)
-                        if is_del:
-                            row_no = cells[0] if cells else ""
-                            deleted_rows.append(
-                                DeletedRowLog(
-                                    page_number=idx,
-                                    section=current_section,
-                                    row_no=row_no,
-                                    raw_cells=[c for c in cells if c],
-                                    reason=reason,
-                                )
-                            )
+                    for r_i, raw_row in enumerate(raw_rows):
+                        cells = [repair_wrapped_cell(c) for c in (raw_row or [])]
+                        if _is_blank_or_checkbox_only_row(cells):
                             continue
 
-                    active_rows.append(cells)
+                        first_nonempty = next((c for c in cells if c), "")
+                        sm = section_re.match(first_nonempty)
+                        if sm:
+                            current_section = sm.group(1).strip()
 
-                if active_rows:
-                    cleaned_tables.append(active_rows)
+                        row_bbox = row_objs[r_i].bbox if r_i < len(row_objs) else None
+                        if row_bbox:
+                            is_del, reason = _is_row_deleted(row_bbox, pink_rects, strike_rects)
+                            if is_del:
+                                row_no = cells[0] if cells else ""
+                                deleted_rows.append(
+                                    DeletedRowLog(
+                                        page_number=idx,
+                                        section=current_section,
+                                        row_no=row_no,
+                                        raw_cells=[c for c in cells if c],
+                                        reason=reason,
+                                    )
+                                )
+                                continue
 
-            # After processing tables, update section if the page ends with a standalone section title (e.g. "F. 검사치")
-            for line in raw_text.splitlines():
-                m = section_re.match(line.strip())
-                if m:
-                    last_heading = m.group(1).strip()
-                    if last_heading != "연구책임자 서명":
-                        current_section = last_heading
+                        active_rows.append(cells)
 
-            pages.append(
-                ExtractedPage(
-                    page_number=idx,
-                    text=raw_text,
-                    tables=cleaned_tables,
+                    if active_rows:
+                        cleaned_tables.append(active_rows)
+
+                for line in raw_text.splitlines():
+                    m = section_re.match(line.strip())
+                    if m:
+                        last_heading = m.group(1).strip()
+                        if last_heading != "연구책임자 서명":
+                            current_section = last_heading
+
+                pages.append(
+                    ExtractedPage(
+                        page_number=idx,
+                        text=raw_text,
+                        tables=cleaned_tables,
+                    )
                 )
-            )
+    finally:
+        if fitz_doc is not None:
+            try:
+                fitz_doc.close()
+            except Exception:
+                pass
 
     combined_blocks: list[str] = []
     for p in pages:

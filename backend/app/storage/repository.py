@@ -50,7 +50,11 @@ class CaseRepository:
         return False
 
     def save_upload(self, case_id: str, filename: str, content: bytes) -> Path:
-        safe_name = Path(filename).name
-        dest = self.uploads_dir / f"{case_id}_{safe_name}"
+        import re
+
+        raw_name = Path(filename).name
+        stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(raw_name).stem).strip(". ")[:80] or "upload"
+        suffix = Path(raw_name).suffix[:10] or ".pdf"
+        dest = self.uploads_dir / f"{case_id}_{stem}{suffix}"
         dest.write_bytes(content)
         return dest

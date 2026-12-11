@@ -141,6 +141,51 @@ def _build_screening_user_prompt(case_summary: dict[str, Any], articles: list[Pu
     )
 
 
+def _normalize_who_umc(val: Any) -> Optional[str]:
+    if not val:
+        return None
+    s = str(val).strip().lower()
+    if "certain" in s:
+        return "Certain"
+    if "probable" in s or "likely" in s:
+        if "unlikely" in s:
+            return "Unlikely"
+        return "Probable / Likely"
+    if "possible" in s:
+        return "Possible"
+    if "unlikely" in s:
+        return "Unlikely"
+    if "conditional" in s or "unclassified" in s:
+        return "Conditional / Unclassified"
+    if "unassessable" in s or "unclassifiable" in s:
+        return "Unassessable / Unclassifiable"
+    return None
+
+
+def _normalize_binary(val: Any) -> Optional[str]:
+    if not val:
+        return None
+    s = str(val).strip().lower()
+    if "not related" in s or "unrelated" in s or "unlikely" in s:
+        return "Not Related"
+    if "not assessed" in s or "unknown" in s or "unassessable" in s:
+        return "Not Assessed"
+    if "related" in s:
+        return "Related"
+    return None
+
+
+def _normalize_expectedness(val: Any) -> str:
+    if not val:
+        return "Undetermined"
+    s = str(val).strip().lower()
+    if "unexpected" in s or "unlisted" in s or "unlabeled" in s:
+        return "Unexpected"
+    if "expected" in s or "listed" in s or "labeled" in s:
+        return "Expected"
+    return "Undetermined"
+
+
 async def run_pubmed_screening(
     case: CaseRecord,
     llm: BaseLLMProvider,
@@ -177,15 +222,22 @@ async def run_pubmed_screening(
         )
 
     case_summary = _build_case_summary(case)
-    raw = await llm.generate_json(
-        SCREENING_SYSTEM_PROMPT,
-        _build_screening_user_prompt(case_summary, fetched_articles),
-        task_name="screen_literature",
-        context={
-            "case_summary": case_summary,
-            "articles": [a.model_dump() for a in fetched_articles],
-        },
-    )
+    raw: dict[str, Any] = {}
+    try:
+        raw = await llm.generate_json(
+            SCREENING_SYSTEM_PROMPT,
+            _build_screening_user_prompt(case_summary, fetched_articles),
+            task_name="screen_literature",
+            context={
+                "case_summary": case_summary,
+                "articles": [a.model_dump() for a in fetched_articles],
+            },
+        )
+        if not isinstance(raw, dict):
+            raw = {}
+    except Exception as exc:
+        error_message = f"AI 문헌 요약 중 오류 발생(PubMed 원문은 정상 조회됨): {exc}"
+        raw = {}
 
     fetched_map: dict[str, PubMedArticle] = {a.pmid: a for a in fetched_articles}
     valid_pmids = set(fetched_map.keys())
@@ -193,6 +245,8 @@ async def run_pubmed_screening(
 
     screened_by_pmid: dict[str, dict[str, Any]] = {}
     for item in raw.get("screened_articles") or []:
+        if not isinstance(item, dict):
+            continue
         pmid = str(item.get("pmid") or "").strip()
         if pmid in valid_pmids:
             screened_by_pmid[pmid] = item
@@ -205,6 +259,8 @@ async def run_pubmed_screening(
         ]
         verified_highlights: list[HighlightedSentence] = []
         for h in meta.get("highlighted_sentences") or []:
+            if not isinstance(h, dict):
+                continue
             txt = str(h.get("text") or "").strip()
             asp = h.get("aspect") if h.get("aspect") in valid_aspects else (aspects[0] if aspects else "relatedness")
             if verify_sentence_in_abstract(txt, art.abstract):
@@ -213,7 +269,7 @@ async def run_pubmed_screening(
                 )
 
         art.relevance_aspects = aspects
-        art.relevance_summary = meta.get("relevance_summary")
+        art.relevance_summary = meta.get("relevance_summary") if isinstance(meta.get("relevance_summary"), str) else None
         art.highlighted_sentences = verified_highlights
         art.selected_for_mrr = bool(meta.get("selected_for_mrr", bool(verified_highlights)))
         verified_articles.append(art)
@@ -223,34 +279,35 @@ async def run_pubmed_screening(
             return []
         return [str(p).strip() for p in raw_list if str(p).strip() in valid_pmids]
 
-    s_raw = raw.get("seriousness") or {}
-    r_raw = raw.get("relatedness") or {}
-    e_raw = raw.get("expectedness") or {}
+    s_raw = raw.get("seriousness") if isinstance(raw.get("seriousness"), dict) else {}
+    r_raw = raw.get("relatedness") if isinstance(raw.get("relatedness"), dict) else {}
+    e_raw = raw.get("expectedness") if isinstance(raw.get("expectedness"), dict) else {}
 
+    criteria_list = s_raw.get("criteria") if isinstance(s_raw.get("criteria"), list) else None
     seriousness = SeriousnessAssessment(
-        is_serious=s_raw.get("is_serious", case_summary["is_serious"]),
-        criteria=s_raw.get("criteria") or case_summary["seriousness_criteria"],
+        is_serious=bool(s_raw.get("is_serious")) if isinstance(s_raw.get("is_serious"), bool) else case_summary["is_serious"],
+        criteria=[str(c) for c in criteria_list] if criteria_list else case_summary["seriousness_criteria"],
         rationale=str(s_raw.get("rationale") or existing_ma.seriousness.rationale),
         supporting_pmids=_filter_pmids(s_raw.get("supporting_pmids")),
     )
 
-    who_cat = r_raw.get("who_umc_category") or existing_ma.relatedness.who_umc_category
-    bin_cat = r_raw.get("binary_category") or existing_ma.relatedness.binary_category
+    who_cat = _normalize_who_umc(r_raw.get("who_umc_category")) or existing_ma.relatedness.who_umc_category
+    bin_cat = _normalize_binary(r_raw.get("binary_category")) or existing_ma.relatedness.binary_category
     relatedness = RelatednessAssessment(
         primary_scale=r_raw.get("primary_scale") if r_raw.get("primary_scale") in ("WHO-UMC", "ClinicalTrialBinary") else "WHO-UMC",
-        who_umc_category=who_cat,
-        binary_category=bin_cat,
+        who_umc_category=who_cat,  # type: ignore[arg-type]
+        binary_category=bin_cat,  # type: ignore[arg-type]
         rationale=str(r_raw.get("rationale") or existing_ma.relatedness.rationale),
         supporting_pmids=_filter_pmids(r_raw.get("supporting_pmids")),
     )
 
-    exp_cat = e_raw.get("category") or existing_ma.expectedness.category
+    exp_cat = _normalize_expectedness(e_raw.get("category")) if e_raw.get("category") else existing_ma.expectedness.category
     expectedness = ExpectednessAssessment(
-        category=exp_cat,
+        category=exp_cat,  # type: ignore[arg-type]
         reference_type=existing_ma.expectedness.reference_type,
         product_info_update_date=existing_ma.expectedness.product_info_update_date,
         other_reference_text=existing_ma.expectedness.other_reference_text,
-        reference_document=e_raw.get("reference_document") or existing_ma.expectedness.reference_document,
+        reference_document=str(e_raw.get("reference_document") or existing_ma.expectedness.reference_document or "") or None,
         rationale=str(e_raw.get("rationale") or existing_ma.expectedness.rationale),
         supporting_pmids=_filter_pmids(e_raw.get("supporting_pmids")),
     )
@@ -258,11 +315,11 @@ async def run_pubmed_screening(
     # Pre-fill Section B from Section A / Assessment if reviewer hasn't customized it yet
     sec_b = existing_ma.section_b_review.model_copy()
     if not sec_b.who_umc_category and who_cat:
-        sec_b.who_umc_category = who_cat
+        sec_b.who_umc_category = who_cat  # type: ignore[assignment]
     if not sec_b.binary_category and bin_cat in ("Related", "Not Related"):
-        sec_b.binary_category = bin_cat
+        sec_b.binary_category = bin_cat  # type: ignore[assignment]
     if not sec_b.expectedness and exp_cat in ("Expected", "Unexpected"):
-        sec_b.expectedness = exp_cat
+        sec_b.expectedness = exp_cat  # type: ignore[assignment]
 
     lit_bullets = [
         str(b).strip()

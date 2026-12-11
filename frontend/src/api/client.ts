@@ -10,17 +10,27 @@ import type {
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
 async function handleResponse<T>(resp: Response): Promise<T> {
+  const rawText = await resp.text();
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;
-    try {
-      const data = await resp.json();
-      detail = data.detail || JSON.stringify(data);
-    } catch {
-      detail = await resp.text();
+    if (rawText) {
+      try {
+        const data = JSON.parse(rawText);
+        detail = data.detail || JSON.stringify(data);
+      } catch {
+        detail = rawText;
+      }
     }
     throw new Error(detail);
   }
-  return resp.json() as Promise<T>;
+  if (!rawText) {
+    return {} as T;
+  }
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    throw new Error(`서버 응답 JSON 파싱 실패: ${rawText.slice(0, 200)}`);
+  }
 }
 
 export const api = {
