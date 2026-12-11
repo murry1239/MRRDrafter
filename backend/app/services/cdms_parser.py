@@ -1,25 +1,20 @@
-"""Deterministic parser for the 9-block Korean CDMS SAE Report PDF format.
+"""Header-driven parser for Korean CDMS / EDC SAE Report PDFs (supports multiple EDC layouts).
 
-Handles all 9 CDMS SAER blocks:
-  A. 연구 정보
-  B. 보고서 정보
-  C. 환자 정보
-  D. 환자 병력
-  E. 이상사례 정보
-  F. 검사치
-  G. 의약품등 정보
-  H. 병용약물 정보 (active rows only; deleted strikethrough rows already filtered out)
-  연구책임자 서명
-
-Applies all 2nd-spec normalization rules:
-  - Dynamic Protocol No. (과제번호) extraction
-  - Dual-bracket bilingual splitting: `흉통[[Chest pain]]` -> (ko='흉통', en='Chest pain')
-  - Concomitant indication prefix stripping: `병력(4^협심증[[Angina pectoris]])` -> ('협심증', 'Angina pectoris')
-  - Partial date preservation (`1950-05-UK` -> raw `1950-05-uk`, E2B `195005`)
-  - Radio (`◉`/`○`) & checkbox (`☑`/`☐`) state reading
-  - Lab results sorted ascending by test date
-  - Auto-calculation of 15-day Reporting Timeline target date
-  - Route of administration -> ICH E2B(R3) standard code (`048` Oral, `042` IV, etc.)
+Key improvements (4th-spec multi-EDC robustness):
+1. NEVER assumes fixed column indices — resolves every table column dynamically
+   by header label (handles tables with or without a `No.` column, merged headers,
+   `[의약품등 정보_의심]`, `[의약품등 정보_병용]`, `G. 의약품등 정보`, `H. 병용약물 정보`, etc.).
+2. Carries active table headers across multi-page continuations (handles 88+
+   concomitant medication rows spanning many pages cleanly).
+3. Recognizes EDC metadata label variations:
+   - Institution: `기관명/No.`, `기관명`, `실시기관명` -> Study & Reporter organization
+   - Investigator/Reporter: `연구책임자 이름`, `조사자`, `조사자명`, `연구책임자`
+   - Subject ID: `Subject No.`, `연구대상자 번호`, `대상자번호`
+4. Whitespace-tolerant seriousness checkbox matching (`입원 기간` vs `입원기간`,
+   `☑`/`■`/`✔`/`✓`/`●`/`◉`, plus adjacent checkbox table columns).
+5. Dynamic header-driven Lab (`검사일`, `검사항목`, `검사결과(단위)`, `상세내용`)
+   and Medical History (`질환명`/`병력명`, `시작일`/`진단일`, `종료일`, `현병력`/`과거병력`).
+6. Removes narrow-column Korean wrap spaces inside product & active substance names.
 """
 
 from __future__ import annotations
@@ -31,10 +26,10 @@ from typing import Optional
 from app.schemas.assessment import (
     ExpectednessAssessment,
     MedicalAssessment,
+    RelatednessAssessment,
     ReportingTimeline,
     SectionBMedicalReview,
     SeriousnessAssessment,
-    RelatednessAssessment,
 )
 from app.schemas.case import CaseNarratives, ExtractedPage
 from app.schemas.e2b_r3 import (
@@ -55,8 +50,6 @@ from app.schemas.e2b_r3 import (
 )
 
 
-# Korean brand/product -> known active substance lookup for PubMed queries
-# (LLM enriches unknown drugs automatically when API key is configured)
 KNOWN_KR_SUBSTANCE_MAP = {
     "아토미브": ["Atorvastatin", "Ezetimibe"],
     "atomibe": ["Atorvastatin", "Ezetimibe"],
@@ -85,6 +78,8 @@ ROUTE_E2B_CODE_MAP = {
     "근육": "030",
     "topical": "061",
     "외용": "061",
+    "inhalation": "055",
+    "흡입": "055",
 }
 
 CAUSALITY_KR_MAP: dict[str, tuple[str, str]] = {
@@ -99,17 +94,39 @@ CAUSALITY_KR_MAP: dict[str, tuple[str, str]] = {
 OUTCOME_KR_MAP = {
     "회복됨": "1",
     "회복중": "2",
+    "회복 중": "2",
     "회복되지 않음": "3",
+    "미회복": "3",
     "후유증을 동반한 회복": "4",
     "사망": "5",
     "알 수 없음": "0",
+    "모름": "0",
 }
+
+CHECKED_SYMBOLS = ("☑", "■", "✔", "✓", "●", "◉")
+
+
+def _compact(text: str | None) -> str:
+    """Remove all whitespace and lowercase for resilient Korean/English header matching."""
+    if not text:
+        return ""
+    return re.sub(r"\s+", "", text).lower()
 
 
 def is_cdms_9block_saer(pages: list[ExtractedPage]) -> bool:
-    """Detect whether the parsed PDF follows the 9-block Korean CDMS SAER format."""
+    """Detect whether the parsed PDF is a Korean CDMS / EDC SAE Report."""
     joined = "\n".join(p.text for p in pages)
-    markers = ["A. 연구 정보", "B. 보고서 정보", "C. 환자 정보", "E. 이상사례 정보"]
+    markers = [
+        "연구 정보",
+        "과제 정보",
+        "보고서 정보",
+        "환자 정보",
+        "대상자 정보",
+        "이상사례 정보",
+        "의약품등 정보",
+        "병용약물",
+        "검사치",
+    ]
     return sum(1 for m in markers if m in joined) >= 3
 
 
@@ -123,40 +140,16 @@ def split_bilingual_term(raw: str | None) -> tuple[Optional[str], Optional[str]]
         ko = m.group(1).strip(" ()[]")
         en = re.sub(r"\s+", " ", m.group(2)).strip()
         return (ko or None), (en or None)
-    # Remove trailing dropdown arrow if any
     text = text.replace("▾", "").strip()
     if re.search(r"[가-힣]", text):
         return text, None
     return None, text or None
 
 
-def clean_concomitant_indication(raw: str | None) -> tuple[Optional[str], Optional[str]]:
-    """Clean `병력(4^협심증[[Angina pectoris]])` -> ('협심증', 'Angina pectoris')."""
-    if not raw:
-        return None, None
-    text = re.sub(r"\s+", " ", raw).strip()
-    # Strip outer wrappers like `병력(4^...)` or `이상사례(1^...)`
-    m = re.match(r"^(?:병력|이상사례)\s*\(\s*\d+\^\s*(.*)\)\s*$", text)
-    if m:
-        text = m.group(1).strip()
-    else:
-        text = re.sub(r"^(?:병력|이상사례)\s*\(\s*\d+\^\s*", "", text)
-        text = text.rstrip(")")
-    # Collapse spaces introduced inside wrapped Korean words like "2 형 당 뇨병" -> keep clean spacing
-    ko, en = split_bilingual_term(text)
-    if ko:
-        ko = _collapse_wrapped_korean_tokens(ko)
-    if en:
-        en = _collapse_wrapped_english_tokens(en)
-    return ko, en
-
-
 def _collapse_wrapped_korean_tokens(text: str) -> str:
-    """Repair narrow-column PDF Korean word breaks like `이 상 지 질 혈 증` -> `이상지질혈증`."""
     tokens = text.split()
     if not tokens:
         return ""
-    # If almost every token is 1-2 Hangul characters, collapse adjacent Hangul tokens
     result: list[str] = []
     for tok in tokens:
         if (
@@ -165,7 +158,6 @@ def _collapse_wrapped_korean_tokens(text: str) -> str:
             and re.fullmatch(r"[가-힣0-9®]+", result[-1])
             and (len(tok) <= 2 or len(result[-1]) <= 2)
         ):
-            # Keep space after "2형" or "1일"
             if re.fullmatch(r"\d+형", result[-1]):
                 result.append(tok)
             else:
@@ -176,8 +168,6 @@ def _collapse_wrapped_korean_tokens(text: str) -> str:
 
 
 def _collapse_wrapped_english_tokens(text: str) -> str:
-    """Repair wrapped English fragments like `Angin a pect oris` -> `Angina pectoris`."""
-    # Common narrow-column breaks in CDMS tables
     s = re.sub(r"\bAngin\s+a\b", "Angina", text)
     s = re.sub(r"\bpect\s+oris\b", "pectoris", s)
     s = re.sub(r"\bdiab\s+etes\b", "diabetes", s)
@@ -189,18 +179,30 @@ def _collapse_wrapped_english_tokens(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def normalize_partial_date(raw: str | None) -> tuple[Optional[str], Optional[str]]:
-    """Return (e2b_date_yyyymmdd_or_partial, raw_display_date).
+def clean_concomitant_indication(raw: str | None) -> tuple[Optional[str], Optional[str]]:
+    """Clean `병력(4^협심증[[Angina pectoris]])` -> ('협심증', 'Angina pectoris')."""
+    if not raw:
+        return None, None
+    text = re.sub(r"\s+", " ", raw).strip()
+    m = re.match(r"^(?:병력|이상사례)\s*\(\s*\d+\^\s*(.*)\)\s*$", text)
+    if m:
+        text = m.group(1).strip()
+    else:
+        text = re.sub(r"^(?:병력|이상사례)\s*\(\s*\d+\^\s*", "", text).rstrip(")")
+    ko, en = split_bilingual_term(text)
+    if ko:
+        ko = _collapse_wrapped_korean_tokens(ko)
+    if en:
+        en = _collapse_wrapped_english_tokens(en)
+    return ko, en
 
-    Examples:
-      '2026-08-02' -> ('20260802', '2026-08-02')
-      '1950-05-UK' -> ('195005', '1950-05-uk')
-      '2013-UK-UK' -> ('2013', '2013-uk-uk')
-    """
+
+def normalize_partial_date(raw: str | None) -> tuple[Optional[str], Optional[str]]:
+    """Return (e2b_date_yyyymmdd_or_partial, raw_display_date)."""
     if not raw:
         return None, None
     s = re.sub(r"\s+", "", raw.strip())
-    if not s or s in ("-", "NA", "N/A"):
+    if not s or s in ("-", "NA", "N/A", "미기재"):
         return None, None
 
     m = re.match(r"^(\d{4})[-/.](\d{2}|UK)[-/.](\d{2}|UK)$", s, flags=re.IGNORECASE)
@@ -228,7 +230,6 @@ def normalize_partial_date(raw: str | None) -> tuple[Optional[str], Optional[str
 
 
 def compute_target_date_plus_days(date_str: str | None, days: int = 15) -> Optional[str]:
-    """Compute awareness_date + N days formatted as YYYY/MM/DD."""
     if not date_str:
         return None
     digits = re.sub(r"\D", "", date_str)
@@ -252,7 +253,6 @@ def map_route_to_e2b_code(route_text: str | None) -> Optional[str]:
 
 
 def format_institution_with_hash(raw: str | None) -> Optional[str]:
-    """Format `00대학교 00병원/016` -> `00대학교 00병원/#016` (idempotent if `#` already present)."""
     if not raw:
         return None
     s = raw.strip()
@@ -274,11 +274,21 @@ def lookup_known_substances(product_name: str | None) -> list[DrugSubstance]:
     return []
 
 
+def clean_substance_name(raw: str | None) -> Optional[str]:
+    """Remove stray PDF line-wrap spaces inside Korean/ingredient substance names."""
+    if not raw:
+        return None
+    s = raw.replace("▾", "").strip()
+    # If Hangul-dominant, remove all spaces per user rule ('성분명은 띄어쓰기 없이')
+    if re.search(r"[가-힣]", s) and not re.search(r"[A-Za-z]{4,}", s):
+        return re.sub(r"\s+", "", s)
+    return re.sub(r"\s+", " ", s).strip() or None
+
+
 def _normalize_drug_name(raw: str) -> str:
     s = raw.replace("▾", "").strip()
     s = re.sub(r"\s*®\s*", "®", s)
     s = re.sub(r"(\d+)\s*/\s*(\d+)", r"\1/\2", s)
-    # Collapse narrow-column wrapped Hangul tokens inside Korean drug names (e.g., 유한 메 트포르 민 서방 정)
     tokens = s.split()
     merged: list[str] = []
     for tok in tokens:
@@ -295,155 +305,408 @@ def _normalize_drug_name(raw: str) -> str:
     return s.strip()
 
 
+def _extract_product_and_paren_substance(raw_prod: str) -> tuple[str, list[DrugSubstance]]:
+    """Extract product name and any parenthesized/bracketed active substance without stray spaces."""
+    norm = _normalize_drug_name(raw_prod)
+    substances = lookup_known_substances(norm)
+    # Check if product cell explicitly includes `(성분명)` or `[성분명]`, e.g., `제품명(아토르바스타틴) 10mg`
+    for m in re.finditer(r"[\(\[]([^\(\)\[\]]{2,})[\)\]]", norm):
+        inner = m.group(1).strip()
+        if re.fullmatch(r"[\d.,/\s%]+(?:mg|mcg|g|mL|ml|IU|U|정|캡슐|주|병|포)?", inner, flags=re.IGNORECASE):
+            continue
+        for part in re.split(r"[,/+]", inner):
+            cand = clean_substance_name(part)
+            if cand and not any((s.substance_name or "").lower() == cand.lower() for s in substances):
+                substances.append(DrugSubstance(substance_name=cand))
+    return norm, substances
+
+
+def _find_col(headers: list[str], patterns: list[str], *, exclude: list[str] | None = None) -> Optional[int]:
+    """Find column index matching any compact keyword pattern in header cells."""
+    exc = [e.lower() for e in (exclude or [])]
+    for idx, h in enumerate(headers):
+        hc = _compact(h)
+        if not hc:
+            continue
+        if any(e in hc for e in exc):
+            continue
+        for pat in patterns:
+            if pat.lower() in hc:
+                return idx
+    return None
+
+
+def _cell(row: list[str], idx: Optional[int]) -> str:
+    if idx is None or idx < 0 or idx >= len(row):
+        return ""
+    return row[idx].strip()
+
+
+def _parse_action_taken(raw: str) -> Optional[str]:
+    low = raw.lower()
+    if "4." in raw or "유지" in raw or "not changed" in low or "변경없" in _compact(raw):
+        return "4"
+    if "1." in raw or "중단" in raw or "withdrawn" in low:
+        return "1"
+    if "2." in raw or "감량" in raw or "reduced" in low:
+        return "2"
+    if "3." in raw or "증량" in raw or "increased" in low:
+        return "3"
+    if "해당없" in _compact(raw) or "not applicable" in low or "n/a" in low:
+        return "9"
+    if "모름" in raw or "unknown" in low:
+        return "0"
+    return None
+
+
 def _parse_kv_from_tables(tables: list[list[list[str]]]) -> dict[str, str]:
-    """Extract key-value pairs from label/value CDMS layout tables."""
     kv: dict[str, str] = {}
     for tbl in tables:
         for row in tbl:
-            non_empty = [c for c in row if c]
+            non_empty = [c.strip() for c in row if c and c.strip()]
             if len(non_empty) == 2:
-                kv[non_empty[0]] = non_empty[1]
+                kv.setdefault(non_empty[0], non_empty[1])
             elif len(non_empty) == 4:
-                kv[non_empty[0]] = non_empty[1]
-                kv[non_empty[2]] = non_empty[3]
+                kv.setdefault(non_empty[0], non_empty[1])
+                kv.setdefault(non_empty[2], non_empty[3])
+            elif len(non_empty) == 6:
+                kv.setdefault(non_empty[0], non_empty[1])
+                kv.setdefault(non_empty[2], non_empty[3])
+                kv.setdefault(non_empty[4], non_empty[5])
             elif len(row) >= 2:
-                # Scan adjacent pairs
                 for i in range(0, len(row) - 1):
                     k = row[i].strip()
                     v = row[i + 1].strip()
-                    if k and v and k not in kv and len(k) < 40:
+                    if k and v and k not in kv and len(k) < 45:
                         kv[k] = v
     return kv
+
+
+def _find_kv(kv: dict[str, str], keys: list[str]) -> Optional[str]:
+    for want in keys:
+        wc = _compact(want)
+        for k, v in kv.items():
+            if wc in _compact(k) and v.strip():
+                return v.strip()
+    return None
+
+
+def _check_seriousness_text(full_text: str, all_tables: list[list[list[str]]]) -> SeriousnessCriteria:
+    """Detect all 6 ICH seriousness checkboxes without bleeding across adjacent criteria."""
+    sym = r"[☑■✔✓●◉]"
+    any_box = r"[☐□○☑■✔✓●◉]"
+
+    def matched(pattern: str) -> bool:
+        # Strict inline match: checked symbol directly precedes this criterion with NO intervening box symbol
+        if re.search(rf"{sym}\s*[^☐□○☑■✔✓●◉\n]{{0,12}}{pattern}", full_text):
+            return True
+        # Table-cell match for split checkbox/label columns: e.g., ["☑", "입원 또는 입원기간..."]
+        for tbl in all_tables:
+            for row in tbl:
+                for idx, cell in enumerate(row):
+                    if not re.search(pattern, cell):
+                        continue
+                    # Case 1: Symbol is inside the same cell -> require strict no-intervening-box match
+                    if re.search(any_box, cell):
+                        if re.search(rf"{sym}\s*[^☐□○☑■✔✓●◉\n]{{0,12}}{pattern}", cell):
+                            return True
+                        continue
+                    # Case 2: Cell has NO box symbol at all -> inspect immediate neighbor cell only
+                    neighbors: list[str] = []
+                    if idx > 0:
+                        neighbors.append(row[idx - 1].strip())
+                    if idx + 1 < len(row):
+                        neighbors.append(row[idx + 1].strip())
+                    for nb in neighbors:
+                        if any(s in nb for s in CHECKED_SYMBOLS) and "☐" not in nb:
+                            return True
+                        if _compact(nb) in ("y", "yes", "예", "v", "x", "checked"):
+                            return True
+        return False
+
+    return SeriousnessCriteria(
+        death=matched(r"사망을?\s*초래"),
+        life_threatening=matched(r"생명을?\s*위협"),
+        hospitalization=matched(r"입원\s*또는\s*입원\s*기간"),
+        disability=matched(r"지속적\s*또는\s*중대한\s*장애"),
+        congenital_anomaly=matched(r"선천적\s*기형"),
+        other_medically_important=matched(r"의학적으로\s*중요한|약물\s*의존성"),
+    )
+
+
+def _is_drug_header_row(row: list[str]) -> bool:
+    joined = _compact(" ".join(row))
+    has_name = any(k in joined for k in ("의약품명", "제품명", "약물명", "상품명"))
+    has_meta = any(k in joined for k in ("투여량", "투여경로", "투여시작", "투여목적", "의심/병용", "투여횟수", "조치"))
+    return has_name and has_meta
+
+
+def _parse_drug_row_by_headers(
+    row: list[str],
+    headers: list[str],
+    default_role: str,
+    inv_who_umc: Optional[str],
+    inv_binary: Optional[str],
+    drug_index: int,
+) -> Optional[DrugItem]:
+    col_prod = _find_col(headers, ["제품명", "의약품명", "약물명", "상품명"])
+    col_sub = _find_col(headers, ["성분명"], exclude=["제품명", "의약품명"])
+    col_role = _find_col(headers, ["의심/병용", "의심병용", "구분", "역할", "의심"])
+    col_ind = _find_col(headers, ["투여목적", "적응증", "사용목적"])
+    col_dose = _find_col(headers, ["1회투여량", "투여량", "1회용량", "용량"], exclude=["조치", "유지"])
+    col_unit = _find_col(headers, ["단위"], exclude=["투여량", "포함"])
+    col_freq = _find_col(headers, ["횟수", "빈도", "용법"])
+    col_start = _find_col(headers, ["시작일", "투여시작"])
+    col_end = _find_col(headers, ["종료일", "투여종료"])
+    col_ongoing = _find_col(headers, ["투여중", "진행중", "계속"])
+    col_route = _find_col(headers, ["투여경로", "경로"])
+    col_action = _find_col(headers, ["조치"])
+    col_rechal = _find_col(headers, ["재투여"])
+
+    prod_raw = _cell(row, col_prod)
+    if not prod_raw or _compact(prod_raw) in ("의심", "병용", "제품명", "의약품명", "no.", "no"):
+        return None
+
+    prod_name, substances = _extract_product_and_paren_substance(prod_raw)
+    explicit_sub = clean_substance_name(_cell(row, col_sub))
+    if explicit_sub and not any((s.substance_name or "").lower() == explicit_sub.lower() for s in substances):
+        substances.insert(0, DrugSubstance(substance_name=explicit_sub))
+
+    # Role: check explicit column first, then section default
+    role_raw = _collapse_wrapped_korean_tokens(_cell(row, col_role))
+    if "의심" in role_raw or "suspect" in role_raw.lower():
+        char_code = "1"
+    elif "병용" in role_raw or "concomitant" in role_raw.lower():
+        char_code = "2"
+    elif "상호작용" in role_raw or "interacting" in role_raw.lower():
+        char_code = "3"
+    else:
+        char_code = default_role
+
+    ind_raw = _cell(row, col_ind)
+    ind_ko, ind_en = clean_concomitant_indication(ind_raw)
+
+    dose_raw = _cell(row, col_dose)
+    unit_raw = _cell(row, col_unit)
+    freq_raw = _collapse_wrapped_english_tokens(_cell(row, col_freq))
+
+    dose_val: Optional[str] = None
+    dose_unit: Optional[str] = unit_raw or None
+    if dose_raw:
+        if dose_unit:
+            dose_val = dose_raw
+        else:
+            dm = re.match(r"^([\d.]+)\s*(.*)$", dose_raw)
+            if dm:
+                dose_val = dm.group(1)
+                dose_unit = dm.group(2).strip() or None
+            else:
+                dose_val = dose_raw
+
+    freq_norm = "QD" if _compact(freq_raw) in ("1일1회",) else (freq_raw or None)
+    dosage_parts = [p for p in [f"{dose_val or ''}{dose_unit or ''}".strip(), freq_raw] if p]
+    dosage_text = " ".join(dosage_parts).strip() or None
+
+    st_e2b, _ = normalize_partial_date(_cell(row, col_start))
+    en_e2b, _ = normalize_partial_date(_cell(row, col_end))
+    ongoing_cell = _cell(row, col_ongoing)
+    ongoing = any(s in ongoing_cell for s in CHECKED_SYMBOLS) or _compact(ongoing_cell) in ("y", "yes", "예", "ongoing")
+
+    route_raw = _collapse_wrapped_english_tokens(_collapse_wrapped_korean_tokens(_cell(row, col_route))).replace("(P O)", "(PO)")
+    action_raw = _collapse_wrapped_english_tokens(_cell(row, col_action))
+    action_code = _parse_action_taken(action_raw)
+    rechallenge_raw = _cell(row, col_rechal).replace("▾", "").strip() or None
+
+    matrix: list[DrugReactionAssessment] = []
+    if char_code == "1":
+        matrix.append(
+            DrugReactionAssessment(
+                reaction_id="ae-1",
+                rechallenge_result=rechallenge_raw,
+                reporter_causality=inv_who_umc,
+                company_causality_who_umc=inv_who_umc,
+                company_causality_binary=(inv_binary if inv_binary in ("Related", "Not Related") else None),
+            )
+        )
+
+    return DrugItem(
+        id=f"drug-{drug_index}",
+        g_k_1_characterization=char_code,  # type: ignore[arg-type]
+        g_k_2_2_medicinal_product_name=prod_name,
+        g_k_2_3_r_substances=substances,
+        g_k_4_r_dosage=[
+            DrugDosage(
+                dose_value=dose_val,
+                dose_unit=dose_unit,
+                frequency_text=freq_norm,
+                start_date=st_e2b,
+                end_date=en_e2b,
+                ongoing=ongoing if ongoing_cell else None,
+                route=route_raw or None,
+                route_e2b_code=map_route_to_e2b_code(route_raw),
+                dosage_text=dosage_text,
+            )
+        ],
+        g_k_7_r_indications=[
+            DrugIndication(
+                verbatim=ind_ko or ind_en,
+                indication_ko=ind_ko,
+                indication_en=ind_en,
+                meddra_pt_name=ind_en,
+            )
+        ]
+        if (ind_ko or ind_en)
+        else [],
+        g_k_8_action_taken=action_code,  # type: ignore[arg-type]
+        rechallenge_result=rechallenge_raw,
+        g_k_9_i_drug_reaction_matrix=matrix,
+    )
 
 
 def parse_cdms_9block_saer(
     pages: list[ExtractedPage],
     filename: str = "",
 ) -> tuple[E2BR3Data, MedicalAssessment, CaseNarratives]:
-    """Deterministically parse the 9-block Korean CDMS SAER PDF into structured models."""
+    """Header-driven parser for Korean CDMS / EDC SAE Report PDFs."""
     all_tables = [tbl for p in pages for tbl in p.tables]
     full_text = "\n".join(p.text for p in pages)
     kv = _parse_kv_from_tables(all_tables)
 
-    # --- A. 연구 정보 ---
-    protocol_no = None
-    for k, v in kv.items():
-        if "연구 계획서 번호" in k or "Protocol No." in k:
-            protocol_no = v.strip()
-            break
+    # --- A. 연구 / 과제 정보 ---
+    protocol_no = _find_kv(kv, ["연구계획서번호", "ProtocolNo", "과제번호", "과제코드"])
     if not protocol_no:
-        m = re.search(r"연구\s*계획서\s*번호.*?\n([A-Z0-9_-]{4,})", full_text)
+        m = re.search(r"(?:연구\s*계획서\s*번호|Protocol\s*No\.?|과제\s*번호)[^\n]*\n([A-Z0-9_-]{4,})", full_text)
         if m:
             protocol_no = m.group(1).strip()
 
-    study_drug_header = None
-    institution_raw = None
-    for k, v in kv.items():
-        if "연구 의약품" in k:
-            study_drug_header = v.strip()
-        if "기관명/No." in k:
-            institution_raw = v.strip()
-
+    study_drug_header = _find_kv(kv, ["연구의약품", "시험약", "조사대상약물"])
+    institution_raw = _find_kv(kv, ["기관명/No", "기관명", "실시기관명", "병원명"])
+    if not institution_raw:
+        m = re.search(r"(?:기관명(?:/No\.?)?|실시기관명)\s*[:：]\s*([^\n|]+)", full_text)
+        if m:
+            institution_raw = m.group(1).strip()
     institution_fmt = format_institution_with_hash(institution_raw)
     site_id = None
     if institution_raw and "/" in institution_raw:
         site_id = institution_raw.rsplit("/", 1)[1].strip().lstrip("#")
 
     # --- B. 보고서 정보 ---
-    report_category = "followup" if "◉ 추적보고" in full_text else "initial"
+    report_category = "followup" if re.search(r"[◉☑■●]\s*추적\s*보고", full_text) else "initial"
     followup_num = None
     if report_category == "followup":
-        fm = re.search(r"F/U\s*#\s*(\d+)", full_text)
+        fm = re.search(r"F/U\s*#?\s*(\d+)", full_text)
         if fm:
             followup_num = fm.group(1)
 
-    inv_aware_raw = None
-    management_no = None
-    for k, v in kv.items():
-        if "발생인지일" in k:
-            inv_aware_raw = v.strip()
-        if "의뢰자 관리번호" in k:
-            management_no = v.strip()
-
+    inv_aware_raw = _find_kv(kv, ["발생인지일", "인지일", "최초인지일"])
+    management_no = _find_kv(kv, ["의뢰자관리번호", "관리번호"])
     inv_aware_e2b, inv_aware_disp = normalize_partial_date(inv_aware_raw)
 
-    # Try extracting AE sequence number from filename or management_no
     ae_seq = "00"
     fn_match = re.search(r"_(\d{2})_\d+\(", filename)
     if fn_match:
         ae_seq = fn_match.group(1)
 
-    # --- C. 환자 정보 ---
-    subject_no = None
-    subject_initials = None
-    dob_raw_in = None
-    age_val: Optional[float] = None
-    height_val: Optional[float] = None
-    weight_val: Optional[float] = None
+    # --- C. 환자 / 대상자 정보 ---
+    subject_no = _find_kv(kv, ["SubjectNo", "연구대상자번호", "대상자번호", "스크리닝번호"])
+    if not subject_no:
+        m = re.search(r"(?:Subject\s*No\.?|연구대상자\s*번호|대상자\s*번호)\s*[:：]\s*([A-Za-z0-9_-]+)", full_text, flags=re.IGNORECASE)
+        if m:
+            subject_no = m.group(1).strip()
+    subject_initials = _find_kv(kv, ["이름(이니셜", "이니셜", "Initials"])
+    dob_raw_in = _find_kv(kv, ["생년월일", "DateofBirth"])
+    age_raw = _find_kv(kv, ["발생당시나이", "나이", "연령", "Age"])
+    height_raw = _find_kv(kv, ["키", "신장", "Height"])
+    weight_raw = _find_kv(kv, ["체중", "몸무게", "Weight"])
+
+    age_val = float(m.group(1)) if (age_raw and (m := re.search(r"(\d+(?:\.\d+)?)", age_raw))) else None
+    height_val = float(m.group(1)) if (height_raw and (m := re.search(r"(\d+(?:\.\d+)?)", height_raw))) else None
+    weight_val = float(m.group(1)) if (weight_raw and (m := re.search(r"(\d+(?:\.\d+)?)", weight_raw))) else None
+
     sex_code: Optional[str] = None
-
-    for k, v in kv.items():
-        if "연구대상자 번호" in k:
-            subject_no = v.strip()
-        elif "이름(이니셜로 작성)" in k or "이니셜" in k:
-            if not subject_initials:
-                subject_initials = v.strip()
-        elif "생년월일" in k:
-            dob_raw_in = v.strip()
-        elif "발생당시 나이" in k or k == "나이":
-            am = re.search(r"(\d+(?:\.\d+)?)", v)
-            if am:
-                age_val = float(am.group(1))
-        elif k.strip() == "키":
-            hm = re.search(r"(\d+(?:\.\d+)?)", v)
-            if hm:
-                height_val = float(hm.group(1))
-        elif k.strip() == "체중":
-            wm = re.search(r"(\d+(?:\.\d+)?)", v)
-            if wm:
-                weight_val = float(wm.group(1))
-
-    if "◉ 남" in full_text:
+    if re.search(r"[◉☑■●]\s*남", full_text):
         sex_code = "1"
-    elif "◉ 여" in full_text:
+    elif re.search(r"[◉☑■●]\s*여", full_text):
         sex_code = "2"
+    else:
+        sex_kv = _find_kv(kv, ["성별", "Sex"]) or ""
+        if "남" in sex_kv or "male" in sex_kv.lower():
+            sex_code = "1"
+        elif "여" in sex_kv or "female" in sex_kv.lower():
+            sex_code = "2"
 
     dob_e2b, dob_disp = normalize_partial_date(dob_raw_in)
     patient_id_display = (
         f"{subject_no} / {subject_initials}"
-        if subject_no and subject_initials
+        if subject_no and subject_initials and subject_initials != subject_no
         else (subject_no or subject_initials)
     )
 
-    # --- D. 환자 병력 ---
+    # --- D. 환자 병력 (header-driven) ---
     medical_history: list[MedicalHistoryItem] = []
     for tbl in all_tables:
-        header_row_idx = next(
-            (i for i, r in enumerate(tbl) if any("질환명" in c for c in r)),
+        header_idx = next(
+            (
+                i
+                for i, r in enumerate(tbl)
+                if (
+                    any(k in _compact(" ".join(r)) for k in ("질환명", "질병명", "병력명", "진단명", "수술명", "병력내용"))
+                    or (
+                        ("병력" in _compact(" ".join(r)) or "질환" in _compact(" ".join(r)))
+                        and ("시작일" in _compact(" ".join(r)) or "진단일" in _compact(" ".join(r)))
+                    )
+                )
+            ),
             None,
         )
-        if header_row_idx is None:
+        if header_idx is None:
             continue
-        for row in tbl[header_row_idx + 1 :]:
-            # Skip blank rows without a condition name
-            if len(row) < 3:
-                continue
-            cond_cell = row[1].strip() if len(row) > 1 else ""
-            if not cond_cell or cond_cell in ("◉ 현병력", "○ 과거병력"):
+        headers = tbl[header_idx]
+        c_cond = _find_col(
+            headers,
+            ["질환명", "질병명", "병력명", "진단명", "수술명", "병력내용", "질환", "병력"],
+            exclude=["현병력", "과거병력", "구분", "여부", "상태"],
+        )
+        c_start = _find_col(headers, ["진단일", "시작일", "수술일"])
+        c_end = _find_col(headers, ["종료일"])
+        c_status = _find_col(headers, ["현재진행", "진행여부", "현병력", "과거병력", "병력구분", "구분", "상태"])
+        c_detail = _find_col(headers, ["상세내용", "비고", "내용"], exclude=["병력내용"])
+
+        for row in tbl[header_idx + 1 :]:
+            cond_cell = _cell(row, c_cond)
+            if not cond_cell or _compact(cond_cell) in (
+                "◉현병력",
+                "○과거병력",
+                "현병력",
+                "과거병력",
+                "질환명",
+                "질병명",
+                "병력명",
+            ):
                 continue
             ko, en = split_bilingual_term(cond_cell)
             if ko:
                 ko = _collapse_wrapped_korean_tokens(ko)
             if en:
                 en = _collapse_wrapped_english_tokens(en)
-            start_raw = row[2].strip() if len(row) > 2 else ""
-            end_raw = row[3].strip() if len(row) > 3 else ""
-            status_cell = row[4].strip() if len(row) > 4 else ""
-            detail_cell = row[5].strip() if len(row) > 5 else ""
 
-            st_e2b, st_disp = normalize_partial_date(start_raw)
-            en_e2b, en_disp = normalize_partial_date(end_raw)
-            continuing = True if "◉ 현병력" in status_cell else (False if "◉ 과거병력" in status_cell else None)
+            st_e2b, st_disp = normalize_partial_date(_cell(row, c_start))
+            en_e2b, en_disp = normalize_partial_date(_cell(row, c_end))
+            status_cell = _cell(row, c_status)
+            sc = _compact(status_cell)
+            continuing: Optional[bool] = None
+            if re.search(r"[◉☑■●]\s*현\s*병력", status_cell):
+                continuing = True
+            elif re.search(r"[◉☑■●]\s*과거\s*병력", status_cell):
+                continuing = False
+            elif "현병력" in sc and "과거병력" not in sc:
+                continuing = True
+            elif "과거병력" in sc and "현병력" not in sc:
+                continuing = False
+            elif sc in ("진행중", "ongoing", "y", "yes"):
+                continuing = True
+            elif sc in ("종료", "n", "no"):
+                continuing = False
 
             medical_history.append(
                 MedicalHistoryItem(
@@ -458,28 +721,17 @@ def parse_cdms_9block_saer(
                     end_date=en_e2b,
                     end_date_raw=en_disp,
                     continuing=continuing,
-                    comment=detail_cell or None,
+                    comment=_cell(row, c_detail) or None,
                 )
             )
 
     # --- E. 이상사례 정보 ---
-    ae_verbatim = None
-    ae_start_raw = None
-    ae_end_raw = None
-    ae_detail_text = ""
-
-    for k, v in kv.items():
-        if "이상사례명" in k and not ae_verbatim:
-            ae_verbatim = v.strip()
-        elif "증상 발현일" in k:
-            ae_start_raw = v.strip()
-        elif "증상 종료일" in k:
-            ae_end_raw = v.strip()
-        elif "이상사례 상세 내용" in k:
-            ae_detail_text = v.strip()
-
+    ae_verbatim = _find_kv(kv, ["이상사례명", "AdverseEvent"])
+    ae_start_raw = _find_kv(kv, ["증상발현일", "발현일", "OnsetDate"])
+    ae_end_raw = _find_kv(kv, ["증상종료일", "종료일"])
+    ae_detail_text = _find_kv(kv, ["이상사례상세내용", "상세내용(연구책임자", "경과내용"]) or ""
     if not ae_detail_text:
-        dm = re.search(r"이상사례\s*상세\s*내용[^\n]*\n(.*?)(?:F\.\s*검사치|$)", full_text, flags=re.DOTALL)
+        dm = re.search(r"이상사례\s*상세\s*내용[^\n]*\n(.*?)(?:F\.\s*검사치|검사치|$)", full_text, flags=re.DOTALL)
         if dm:
             ae_detail_text = " ".join(dm.group(1).split())
 
@@ -487,47 +739,34 @@ def parse_cdms_9block_saer(
     ae_start_e2b, ae_start_disp = normalize_partial_date(ae_start_raw)
     ae_end_e2b, ae_end_disp = normalize_partial_date(ae_end_raw)
 
-    # Seriousness 6 checkboxes (☑ vs ☐)
-    seriousness = SeriousnessCriteria(
-        death="☑ 사망을 초래한 경우" in full_text,
-        life_threatening="☑ 생명을 위협하는 경우" in full_text,
-        hospitalization="☑ 입원 또는 입원 기간의 연장이 필요한 경우" in full_text,
-        disability="☑ 지속적 또는 중대한 장애나 기능 저하를 초래하는 경우" in full_text,
-        congenital_anomaly="☑ 선천적 기형 또는 이상을 초래하는 경우" in full_text,
-        other_medically_important="☑ 위의 사례 외에 약물 의존성" in full_text,
-    )
+    seriousness = _check_seriousness_text(full_text, all_tables)
 
-    # Severity
     severity_grade = None
     for sev_kr, sev_en in [("경증", "Mild (경증)"), ("중등증", "Moderate (중등증)"), ("중증", "Severe (중증)")]:
-        if f"◉ {sev_kr}" in full_text:
+        if re.search(rf"[◉☑■●]\s*{sev_kr}", full_text):
             severity_grade = sev_en
             break
 
-    # Outcome
     outcome_code = None
     for out_kr, code in OUTCOME_KR_MAP.items():
-        if f"◉ {out_kr}" in full_text:
+        if re.search(rf"[◉☑■●]\s*{re.escape(out_kr)}", full_text):
             outcome_code = code
             break
 
-    # Investigator Causality (WHO-UMC + Binary)
     inv_who_umc = None
     inv_binary = None
     for kr_lbl, (who_lbl, bin_lbl) in CAUSALITY_KR_MAP.items():
-        if f"◉ {kr_lbl}" in full_text:
+        if re.search(rf"[◉☑■●]\s*{re.escape(kr_lbl)}", full_text):
             inv_who_umc = who_lbl
             inv_binary = bin_lbl
             break
 
-    # Extract Investigator Opinion sentence from ae_detail_text if present
     investigator_opinion = None
     if ae_detail_text:
         op_m = re.search(r"(해당\s*SAE.*$)", ae_detail_text)
         if op_m:
             investigator_opinion = op_m.group(1).strip()
 
-    # Build chronological timeline bullets from detail text / dates
     timeline_bullets: list[str] = []
     if ae_detail_text:
         sentences = [s.strip() for s in re.split(r"(?<=[.다함음])\s+", ae_detail_text) if s.strip()]
@@ -535,10 +774,7 @@ def parse_cdms_9block_saer(
             if investigator_opinion and sent in investigator_opinion:
                 continue
             date_m = re.search(r"(\d{4}-\d{2}-\d{2})", sent)
-            if date_m:
-                timeline_bullets.append(f"{date_m.group(1)}: {sent}")
-            else:
-                timeline_bullets.append(sent)
+            timeline_bullets.append(f"{date_m.group(1)}: {sent}" if date_m else sent)
 
     reaction = ReactionItem(
         id="ae-1",
@@ -561,41 +797,59 @@ def parse_cdms_9block_saer(
         reaction.meddra.selected_pt_name = ae_en
         reaction.meddra.selected_llt_name = ae_en
 
-    # --- F. 검사치 (sorted ascending by test date) ---
+    # --- F. 검사치 (100% header-driven, sorted ascending by date) ---
     labs: list[TestResultItem] = []
+    last_lab_headers: list[str] | None = None
     for tbl in all_tables:
-        header_idx = next((i for i, r in enumerate(tbl) if any("검사항목" in c for c in r)), None)
-        if header_idx is None:
+        header_idx = next(
+            (i for i, r in enumerate(tbl) if any("검사항목" in _compact(c) or "검사일" in _compact(c) for c in r)),
+            None,
+        )
+        if header_idx is not None:
+            headers = tbl[header_idx]
+            last_lab_headers = headers
+            data_rows = tbl[header_idx + 1 :]
+        elif last_lab_headers and len(tbl[0]) == len(last_lab_headers) and re.search(r"\d{4}-\d{2}-\d{2}", " ".join(tbl[0])):
+            headers = last_lab_headers
+            data_rows = tbl
+        else:
             continue
-        for row in tbl[header_idx + 1 :]:
-            if len(row) < 4:
-                continue
-            test_date_raw = row[1].strip()
-            test_name = row[2].strip()
-            result_raw = row[3].strip()
-            detail_raw = row[4].strip() if len(row) > 4 else ""
-            if not test_name:
-                continue
 
-            td_e2b, _ = normalize_partial_date(test_date_raw)
+        c_date = _find_col(headers, ["검사일", "시행일", "일자", "date"])
+        c_name = _find_col(headers, ["검사항목", "항목명", "항목", "testname"])
+        c_res = _find_col(headers, ["검사결과", "결과", "result"])
+        c_unit = _find_col(headers, ["단위"], exclude=["검사결과", "결과"])
+        c_detail = _find_col(headers, ["상세내용", "정상범위", "참고치", "비고"])
 
-            # Parse `17.3(ng/mL)` -> value='17.3', unit='ng/mL'
+        for row in data_rows:
+            test_name = _cell(row, c_name)
+            if not test_name or _compact(test_name) in ("검사항목", "항목명"):
+                continue
+            td_e2b, _ = normalize_partial_date(_cell(row, c_date))
+            result_raw = _cell(row, c_res)
+            explicit_unit = _cell(row, c_unit)
+            detail_raw = _cell(row, c_detail)
+
             res_val = None
-            res_unit = None
+            res_unit = explicit_unit or None
             res_unstructured = None
-            m_val = re.match(r"^([\d.]+)\s*\(([^)]+)\)$", result_raw)
-            if m_val:
-                res_val = m_val.group(1)
-                res_unit = m_val.group(2).strip()
+
+            m_paren = re.match(r"^([<>≤≥]?\s*[\d.,]+)\s*\(([^)]+)\)$", result_raw)
+            m_unit = re.match(r"^([<>≤≥]?\s*[\d.,]+)\s*([^\d\s.,].*)$", result_raw)
+            if m_paren:
+                res_val = m_paren.group(1).strip()
+                res_unit = res_unit or m_paren.group(2).strip()
+            elif m_unit and not explicit_unit:
+                res_val = m_unit.group(1).strip()
+                res_unit = m_unit.group(2).strip()
             elif result_raw and result_raw != "-":
-                if re.fullmatch(r"[\d.]+", result_raw):
-                    res_val = result_raw
+                if re.fullmatch(r"[<>≤≥]?\s*[\d.,]+", result_raw):
+                    res_val = result_raw.strip()
                 else:
                     res_unstructured = result_raw
             else:
                 res_unstructured = "-"
 
-            # Parse normal range like `0-3.61` vs qualitative comments like `Insignificant stenosis`
             norm_low = None
             norm_high = None
             comments = None
@@ -622,171 +876,89 @@ def parse_cdms_9block_saer(
                 )
             )
 
-    # Sort labs ascending by test date (2nd spec requirement)
     labs.sort(key=lambda lb: (lb.f_r_1_test_date or "99999999", lb.f_r_2_1_test_name or ""))
     for i, lb in enumerate(labs, start=1):
         lb.id = f"lab-{i}"
 
-    # --- G. 의약품등 정보 & H. 병용약물 정보 (active rows only) ---
+    # --- G/H. 의심약물 & 병용약물 (header-driven + multi-page continuation for 88+ drugs!) ---
     drugs: list[DrugItem] = []
+    current_drug_section_role = "1"
+    last_drug_headers: list[str] | None = None
 
-    for tbl in all_tables:
-        # Detect G. 의약품등 정보 table (has '재투여' in header)
-        g_header = next((i for i, r in enumerate(tbl) if any("재투여" in c for c in r)), None)
-        if g_header is not None:
-            for row in tbl[g_header + 1 :]:
-                if len(row) < 10:
-                    continue
-                prod_raw = row[1].strip()
-                if not prod_raw:
-                    continue
-                prod_name = _normalize_drug_name(prod_raw)
-                role_txt = _collapse_wrapped_korean_tokens(row[2])
-                char_code = "1" if "의심" in role_txt else "2"
-                ind_ko = _collapse_wrapped_korean_tokens(row[3])
-                dose_raw = row[4].strip()
-                freq_raw = row[5].strip()
-                st_e2b, _ = normalize_partial_date(row[6])
-                en_e2b, _ = normalize_partial_date(row[7])
-                ongoing = "☑" in row[8]
-                route_raw = _collapse_wrapped_korean_tokens(row[9]).replace("(P O)", "(PO)")
-                action_raw = _collapse_wrapped_english_tokens(row[10]) if len(row) > 10 else ""
-                rechallenge_raw = row[11].replace("▾", "").strip() if len(row) > 11 else None
+    for page in pages:
+        # Collect ordered drug section titles appearing on this page
+        page_markers: list[str] = []
+        for line in page.text.splitlines():
+            lc = _compact(line)
+            if "의약품등정보_의심" in lc or "g.의약품등정보" in lc or "의심약물정보" in lc:
+                if not page_markers or page_markers[-1] != "1":
+                    page_markers.append("1")
+            elif "의약품등정보_병용" in lc or "h.병용약물정보" in lc or "병용약물정보" in lc:
+                if not page_markers or page_markers[-1] != "2":
+                    page_markers.append("2")
 
-                action_code = None
-                if "4." in action_raw or "유지" in action_raw or "not changed" in action_raw.lower():
-                    action_code = "4"
-                elif "1." in action_raw or "중단" in action_raw or "withdrawn" in action_raw.lower():
-                    action_code = "1"
-                elif "2." in action_raw or "감량" in action_raw:
-                    action_code = "2"
-                elif "3." in action_raw or "증량" in action_raw:
-                    action_code = "3"
-                elif "해당" in action_raw:
-                    action_code = "9"
+        if len(page_markers) == 1:
+            current_drug_section_role = page_markers[0]
+        drug_header_tables_on_page = 0
 
-                # Split dose value/unit e.g. `1정`
-                dm = re.match(r"^([\d.]+)\s*(.*)$", dose_raw)
-                dose_val = dm.group(1) if dm else dose_raw
-                dose_unit = dm.group(2).strip() if dm else None
+        for tbl in page.tables:
+            # Check if table title row explicitly declares section
+            first_row_c = _compact(" ".join(tbl[0])) if tbl else ""
+            explicit_tbl_role: Optional[str] = None
+            if "의약품등정보_의심" in first_row_c or "g.의약품등정보" in first_row_c:
+                explicit_tbl_role = "1"
+            elif "의약품등정보_병용" in first_row_c or "h.병용약물정보" in first_row_c or "병용약물" in first_row_c:
+                explicit_tbl_role = "2"
 
-                # Map 1일 1회 -> QD for concise MRR display if applicable
-                freq_norm = "QD" if freq_raw in ("1일 1회", "1일1회") else freq_raw
+            header_idx = next((i for i, r in enumerate(tbl) if _is_drug_header_row(r)), None)
+            if header_idx is not None:
+                headers = tbl[header_idx]
+                last_drug_headers = headers
+                if explicit_tbl_role:
+                    current_drug_section_role = explicit_tbl_role
+                elif len(page_markers) >= 2 and drug_header_tables_on_page < len(page_markers):
+                    current_drug_section_role = page_markers[drug_header_tables_on_page]
+                elif any("재투여" in _compact(h) for h in headers) and "의약품등정보_병용" not in first_row_c:
+                    current_drug_section_role = "1"
+                drug_header_tables_on_page += 1
+                data_rows = tbl[header_idx + 1 :]
+            elif (
+                last_drug_headers is not None
+                and tbl
+                and len(tbl[0]) == len(last_drug_headers)
+                and not any(k in first_row_c for k in ("연구책임자", "조사자서명", "검사항목", "질환명", "질병명"))
+            ):
+                if explicit_tbl_role:
+                    current_drug_section_role = explicit_tbl_role
+                headers = last_drug_headers
+                data_rows = tbl
+            else:
+                continue
 
-                drugs.append(
-                    DrugItem(
-                        id=f"drug-{len(drugs) + 1}",
-                        g_k_1_characterization=char_code,  # type: ignore[arg-type]
-                        g_k_2_2_medicinal_product_name=prod_name,
-                        g_k_2_3_r_substances=lookup_known_substances(prod_name),
-                        g_k_4_r_dosage=[
-                            DrugDosage(
-                                dose_value=dose_val or None,
-                                dose_unit=dose_unit or None,
-                                frequency_text=freq_norm or None,
-                                start_date=st_e2b,
-                                end_date=en_e2b,
-                                ongoing=ongoing,
-                                route=route_raw or None,
-                                route_e2b_code=map_route_to_e2b_code(route_raw),
-                                dosage_text=f"{dose_raw} {freq_raw}".strip() or None,
-                            )
-                        ],
-                        g_k_7_r_indications=[
-                            DrugIndication(
-                                verbatim=ind_ko or None,
-                                indication_ko=ind_ko or None,
-                            )
-                        ]
-                        if ind_ko
-                        else [],
-                        g_k_8_action_taken=action_code,  # type: ignore[arg-type]
-                        rechallenge_result=rechallenge_raw or None,
-                        g_k_9_i_drug_reaction_matrix=[
-                            DrugReactionAssessment(
-                                reaction_id="ae-1",
-                                rechallenge_result=rechallenge_raw or None,
-                                reporter_causality=inv_who_umc,
-                                company_causality_who_umc=inv_who_umc,
-                                company_causality_binary=(inv_binary if inv_binary in ("Related", "Not Related") else None),
-                            )
-                        ],
-                    )
+            for row in data_rows:
+                item = _parse_drug_row_by_headers(
+                    row=row,
+                    headers=headers,
+                    default_role=current_drug_section_role,
+                    inv_who_umc=inv_who_umc,
+                    inv_binary=inv_binary,
+                    drug_index=len(drugs) + 1,
                 )
-            continue
+                if item is not None:
+                    drugs.append(item)
 
-        # Detect H. 병용약물 정보 table (has '단위' and '투여목' / '투여경로' without '재투여')
-        h_header = next(
-            (i for i, r in enumerate(tbl) if any("단위" in c for c in r) and any("의약품" in c for c in r)),
-            None,
-        )
-        if h_header is not None:
-            for row in tbl[h_header + 1 :]:
-                if len(row) < 11:
-                    continue
-                prod_raw = row[1].strip()
-                if not prod_raw:
-                    continue
-                prod_name = _normalize_drug_name(prod_raw)
-                ind_ko, ind_en = clean_concomitant_indication(row[3])
-                dose_val = row[4].strip() or None
-                dose_unit = row[5].strip() or None
-                freq_raw = _collapse_wrapped_english_tokens(row[6])
-                st_e2b, _ = normalize_partial_date(row[7])
-                en_e2b, _ = normalize_partial_date(row[8])
-                ongoing = "☑" in row[9]
-                route_raw = _collapse_wrapped_english_tokens(row[10])
-                action_raw = row[11].replace("▾", "").strip() if len(row) > 11 else ""
-                action_code = "9" if "해당" in action_raw else ("4" if "유지" in action_raw else None)
-
-                drugs.append(
-                    DrugItem(
-                        id=f"drug-{len(drugs) + 1}",
-                        g_k_1_characterization="2",
-                        g_k_2_2_medicinal_product_name=prod_name,
-                        g_k_2_3_r_substances=lookup_known_substances(prod_name),
-                        g_k_4_r_dosage=[
-                            DrugDosage(
-                                dose_value=dose_val,
-                                dose_unit=dose_unit,
-                                frequency_text=freq_raw or None,
-                                start_date=st_e2b,
-                                end_date=en_e2b,
-                                ongoing=ongoing,
-                                route=route_raw or None,
-                                route_e2b_code=map_route_to_e2b_code(route_raw),
-                                dosage_text=f"{dose_val or ''}{dose_unit or ''} {freq_raw}".strip() or None,
-                            )
-                        ],
-                        g_k_7_r_indications=[
-                            DrugIndication(
-                                verbatim=ind_ko or ind_en,
-                                indication_ko=ind_ko,
-                                indication_en=ind_en,
-                                meddra_pt_name=ind_en,
-                            )
-                        ]
-                        if (ind_ko or ind_en)
-                        else [],
-                        g_k_8_action_taken=action_code,  # type: ignore[arg-type]
-                    )
-                )
-
-    # --- 연구책임자 서명 ---
-    pi_name = None
-    pi_tel = None
-    pi_email = None
-    for tbl in all_tables:
-        if any(any("연구책임자" in c for c in r) for r in tbl):
-            for r in tbl:
-                non_empty = [c for c in r if c]
-                if len(non_empty) >= 2 and "연구책임자 이름" in non_empty[0]:
-                    pi_name = non_empty[1]
-                for idx_c, c in enumerate(r):
-                    if c == "Tel." and idx_c + 1 < len(r) and r[idx_c + 1]:
-                        pi_tel = r[idx_c + 1].replace(" ", "")
-                    if c.lower() == "e-mail" and idx_c + 1 < len(r) and r[idx_c + 1]:
-                        pi_email = r[idx_c + 1].replace(" ", "")
+    # --- 연구책임자 / 조사자 서명 ---
+    pi_name = _find_kv(kv, ["연구책임자이름", "조사자이름", "조사자명", "조사자", "연구책임자", "PrincipalInvestigator"])
+    if not pi_name:
+        m = re.search(r"(?:연구책임자\s*이름|조사자\s*이름|조사자명|조사자)\s*[:：]\s*([^\n|]+)", full_text)
+        if m:
+            pi_name = m.group(1).strip()
+    pi_tel = _find_kv(kv, ["Tel.", "Tel", "전화번호", "연락처"])
+    pi_email = _find_kv(kv, ["e-mail", "email", "이메일"])
+    if pi_tel:
+        pi_tel = pi_tel.replace(" ", "")
+    if pi_email:
+        pi_email = pi_email.replace(" ", "")
 
     reporters = [
         ReporterInfo(
@@ -801,7 +973,6 @@ def parse_cdms_9block_saer(
         )
     ]
 
-    # Build E2BR3Data
     sender_case_id = management_no or (f"{protocol_no}_{subject_no or 'SUBJ'}_{ae_seq}_0" if protocol_no else None)
     e2b = E2BR3Data(
         safety_report=SafetyReportInfo(
@@ -848,9 +1019,9 @@ def parse_cdms_9block_saer(
         drugs=drugs,
     )
 
-    # Pre-populate MedicalAssessment (including +15 day Reporting Timeline & Section B prefill)
     target_15d = compute_target_date_plus_days(inv_aware_e2b, 15)
-    suspect_name = drugs[0].g_k_2_2_medicinal_product_name if drugs else (study_drug_header or "의심약물")
+    suspect_first = next((d for d in drugs if d.g_k_1_characterization == "1"), None)
+    suspect_name = (suspect_first.g_k_2_2_medicinal_product_name if suspect_first else None) or study_drug_header or "의심약물"
     assessment = MedicalAssessment(
         seriousness=SeriousnessAssessment(
             is_serious=seriousness.any_serious(),
@@ -888,7 +1059,6 @@ def parse_cdms_9block_saer(
         ),
     )
 
-    # Initial deterministic EN/KO narrative draft (enriched by LLM if available)
     sex_ko = "여성" if sex_code == "2" else ("남성" if sex_code == "1" else "성별 미기재")
     sex_en = "female" if sex_code == "2" else ("male" if sex_code == "1" else "unspecified-sex")
     age_ko = f"만 {int(age_val)}세" if age_val is not None else "연령 미기재"
@@ -902,14 +1072,13 @@ def parse_cdms_9block_saer(
             f"report received from a physician concerns a {age_en} {sex_en} patient (Subject {subject_no or 'N/A'}, "
             f"height {height_val or 'N/A'} cm, weight {weight_val or 'N/A'} kg) with medical history of {mh_en_list}. "
             f"The patient initiated suspect product {suspect_name} and experienced {ae_en or ae_verbatim or 'an adverse event'} "
-            f"on {ae_start_disp or 'unknown date'}, resulting in hospitalization. "
-            f"The event resolved on {ae_end_disp or 'unknown date'} without discontinuation of the suspect drug. "
+            f"on {ae_start_disp or 'unknown date'}. "
             f"Investigator causality assessment: {inv_who_umc or 'Not assessed'} ({inv_binary or 'N/A'})."
         ),
         case_narrative_ko=(
             f"본 증례는 관찰연구({protocol_no or '미기재'})에서 연구책임자가 보고한 중대한 이상사례(SAE)로, "
             f"{mh_ko_list} 병력이 있는 {age_ko} {sex_ko} 대상자(신장 {height_val or '미기재'} cm, 체중 {weight_val or '미기재'} kg)에서 "
-            f"{suspect_name} 투여 중 {ae_start_disp or '미기재'}에 {ae_ko or ae_en or '이상사례'}({ae_en or ''})이 발생하여 입원 치료를 받은 사례입니다. "
+            f"{suspect_name} 투여 중 {ae_start_disp or '미기재'}에 {ae_ko or ae_en or '이상사례'}({ae_en or ''})이 발생한 사례입니다. "
             f"{ae_detail_text}"
         ).strip(),
         h_2_reporter_comments=investigator_opinion,

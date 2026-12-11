@@ -28,7 +28,7 @@ class AnthropicProvider(BaseLLMProvider):
     ) -> dict[str, Any]:
         response = await self._client.messages.create(
             model=self.model_name,
-            max_tokens=4096,
+            max_tokens=8192,
             temperature=0.1,
             system=system_prompt + "\n\nRespond ONLY with a single valid JSON object.",
             messages=[{"role": "user", "content": user_prompt}],

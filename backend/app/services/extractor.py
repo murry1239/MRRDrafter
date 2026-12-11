@@ -1,22 +1,24 @@
-"""SAE Report extraction service: PDF -> Clean Markdown -> AI E2B(R3) Extraction -> Validated CaseRecord.
+"""SAE Report extraction service: PDF -> Clean Markdown -> AI + Header-Driven Hybrid E2B(R3) Extraction.
 
-Architecture (3rd-spec EDC-agnostic design):
-1. `parse_sae_pdf_detailed` converts ANY vendor/protocol SAE Report PDF into clean
-   GitHub-Flavored Markdown while automatically excluding strikethrough/pink-shaded
-   deleted rows and logging them in `deleted_rows`.
-2. When an LLM API key (e.g. GEMINI_API_KEY) is active, the AI reads the clean
-   Markdown directly and extracts the canonical ICH E2B(R3) JSON regardless of
-   where each EDC vendor/protocol places columns or fields — especially accurately
-   distinguishing Suspect (G.k.1='1') vs Concomitant (G.k.1='2') drugs and active
-   substances.
-3. When running in zero-key Mock mode, falls back cleanly to the deterministic
-   CDMS parser (`cdms_parser.py`) or `MockLLMProvider`.
-4. Both ICH E2B(R3) XML and PV08B-V03 MRR (.docx) are generated from this single
-   canonical E2B(R3) + Medical Assessment model.
+Design for multi-EDC / large-table (88+ concomitant drugs) reliability:
+1. `parse_sae_pdf_detailed` converts ANY vendor/protocol SAE PDF into clean GFM
+   Markdown while excluding strikethrough/pink-shaded deleted rows into `deleted_rows`.
+2. When an LLM (Gemini / ChatGPT / Claude) is active:
+   - Extracts canonical ICH E2B(R3) JSON semantically from the Markdown (splitting
+     large concomitant-medication sections into compact chunks if needed so 88+
+     drugs never hit output token limits).
+   - Cross-validates against the header-driven deterministic CDMS parser so that:
+     * Large multi-page concomitant drug lists (`[의약품등 정보_병용]`, `H. 병용약물 정보`)
+       are NEVER silently dropped due to LLM truncation.
+     * Checked seriousness criteria (`입원 또는 입원기간의 연장이 필요한 경우`),
+       institution name, investigator/reporter name, and `Subject No.` are always captured.
+3. When no API key is configured (Mock mode), uses the header-driven CDMS parser
+   directly (works across multiple EDC column layouts without fixed column indices).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -37,8 +39,9 @@ from app.schemas.case import (
     ReviewMetadata,
     SourceDocumentMeta,
 )
-from app.schemas.e2b_r3 import E2BR3Data, MedDRACandidate
+from app.schemas.e2b_r3 import DrugDosage, DrugIndication, DrugItem, DrugSubstance, E2BR3Data, MedDRACandidate
 from app.services.cdms_parser import (
+    clean_substance_name,
     compute_target_date_plus_days,
     format_institution_with_hash,
     is_cdms_9block_saer,
@@ -52,45 +55,69 @@ from app.services.pdf_parser import parse_sae_pdf_detailed
 
 
 EXTRACTION_SYSTEM_PROMPT = """You are a senior Pharmacovigilance (PV) Medical Reviewer and ICH E2B(R3) specialist.
-You are given an SAE Report PDF that has been converted into clean Markdown (text + GFM tables).
-Different EDC vendors and clinical study protocols place tables, headers, and columns in different positions — read the table headers and labels semantically rather than assuming fixed positions.
+You are given an SAE Report PDF converted into clean Markdown (text + GFM tables).
+Different EDC vendors and clinical study protocols place columns and labels in different positions — ALWAYS match values strictly by their column header / field label, NEVER by positional guesswork.
 
-CRITICAL EXTRACTION & DATA INTEGRITY RULES:
-1. NEVER guess, infer, or fabricate any clinical lab value, date, age, dose, or MedDRA numeric code not explicitly present in the Markdown. If missing or blank, output `null`.
-2. NEVER include rows listed under `EXCLUDED DELETED ROWS` (strikethrough / pink-shaded deleted rows).
-3. Radio/checkbox symbols: `◉` and `☑` (or `■`) mean SELECTED; `○` and `☐` (or `□`) mean UNSELECTED.
-4. DRUG ROLE CLASSIFICATION (`g_k_1_characterization`) — VERY IMPORTANT:
-   - Read both the section title (e.g. `의약품등 정보` / `Suspect Drug` / `연구 의약품` vs `병용약물 정보` / `Concomitant Medication`) AND any role column (`의심`/`Suspect` vs `병용`/`Concomitant` vs `상호작용`/`Interacting`).
-   - Output `"1"` for Suspect drugs, `"2"` for Concomitant drugs, `"3"` for Interacting drugs, `"4"` for Not Administered.
-   - Always extract the clean product name (`g_k_2_2_medicinal_product_name`) without narrow-column line-break artifacts, AND provide English active ingredient(s) in `g_k_2_3_r_substances` (e.g. `아토미브정 10/10mg` -> `Atorvastatin`, `Ezetimibe`) so PubMed literature search works accurately.
-   - Map administration route to standard ICH E2B(R3) `route_e2b_code` (`048` for Oral/PO/경구, `042` for Intravenous/IV/정맥, `058` for Subcutaneous/SC/피하, `030` for Intramuscular/IM/근육, `061` for Topical/외용).
-   - Clean concomitant indication prefixes like `병력(4^협심증[[Angina pectoris]])` into `indication_ko="협심증"`, `indication_en="Angina pectoris"`.
-5. BILINGUAL TERMS & PARTIAL DATES:
-   - Split `국문[[English]]` into `term_ko`/`term_en` (or `condition_ko`/`condition_en`).
-   - Preserve partial unknown dates (`1950-05-UK`, `2013-UK-UK`) in `*_raw` (lowercase `uk`) and normalize E2B date fields to valid precision (`195005`, `2013`) WITHOUT inventing missing days/months.
-6. INVESTIGATOR CAUSALITY (`investigator_causality_who_umc` & `investigator_causality_binary`):
-   - `확실함` -> `"Certain"` / `"Related"`
-   - `상당히 확실함` -> `"Probable / Likely"` / `"Related"`
-   - `가능함` -> `"Possible"` / `"Related"`
-   - `평가 곤란` -> `"Conditional / Unclassified"` / `"Related"`
-   - `평가 불가` -> `"Unassessable / Unclassifiable"` / `"Related"`
-   - `가능성 적음` -> `"Unlikely"` / `"Not Related"`
-7. LAB TESTS (`tests_and_procedures`):
-   - Sort ascending by `f_r_1_test_date`. Split numeric value & unit (`17.3(ng/mL)` -> value `"17.3"`, unit `"ng/mL"`), normal low/high (`0-3.61` -> `"0"`, `"3.61"`), and place qualitative results (e.g. `Insignificant stenosis`) in `f_r_3_4_unstructured_result`.
-8. MEDDRA CANDIDATES: Suggest 1-3 English LLT/PT/SOC candidates as non-binding reference for the reviewer; keep `llt_code` and `pt_code` as `null`.
-9. NARRATIVES & TIMELINE:
-   - Extract chronological `clinical_course_timeline` bullets (e.g. `YYYY-MM-DD: ...`) and `investigator_opinion` from the SAE clinical course description.
-   - Write concise, accurate English (`h_1_case_narrative_en`) and Korean (`case_narrative_ko`) Case Narratives strictly from documented facts.
+CRITICAL KOREAN EDC & DATA INTEGRITY RULES:
+1. NEVER fabricate clinical values, dates, ages, or MedDRA numeric codes. Missing/blank fields MUST be `null`.
+2. NEVER include rows under `EXCLUDED DELETED ROWS` (strikethrough / pink-shaded deleted rows).
+3. Radio/checkbox symbols: `◉`, `☑`, `■`, `✔`, `✓`, `●` mean SELECTED; `○`, `☐`, `□` mean UNSELECTED.
+4. STUDY / REPORTER / SUBJECT MAPPING:
+   - `기관명` / `기관명/No.` / `실시기관` -> populate BOTH `study.institution_name_no` AND `reporters[0].c_2_r_2_1_organization`.
+   - `조사자` / `조사자명` / `연구책임자` / `연구책임자 이름` -> populate BOTH `study.principal_investigator` AND `reporters[0].c_2_r_1_4_family_name`.
+   - `Subject No.` / `대상자번호` / `연구대상자 번호` -> populate `study.subject_id` AND `patient.d_1_patient_id`.
+5. MEDICAL HISTORY (`patient.d_7_1_r_medical_history`):
+   - Extract the actual disease/condition name (`condition_verbatim`, `condition_ko`, `condition_en`) along with start/end dates.
+   - Map `현병력` (ongoing) -> `continuing: true`; `과거병력` (past/resolved) -> `continuing: false`.
+6. DRUGS (`drugs`) — ZERO COLUMN SHIFTING:
+   - Suspect drugs come from `[의약품등 정보_의심]` or `G. 의약품등 정보` (`g_k_1_characterization = "1"`).
+   - Concomitant drugs come from `[의약품등 정보_병용]` or `H. 병용약물 정보` (`g_k_1_characterization = "2"`).
+   - `g_k_2_2_medicinal_product_name` MUST be the `[제품명]` / `[의약품명]` value (NEVER put `"의심"` or `"병용"` as the product name!).
+   - `g_k_2_3_r_substances`: extract active substance name(s). If Korean ingredient name appears inside product name, write it WITHOUT extraneous spaces. Also provide English active substance name(s) when known for PubMed searching.
+   - `g_k_4_r_dosage[0].dosage_text`: combine `[1회투여량]` + `[투여횟수 및 빈도]` (NEVER put start date into dosage_text!).
+   - `g_k_4_r_dosage[0].start_date` = `[투여시작일]`, `end_date` = `[투여종료일]`, `route` = `[투여 경로]` (with ICH `route_e2b_code`: `048` Oral, `042` IV, `058` SC, `030` IM, `061` Topical).
+   - `g_k_7_r_indications`: `[투여목적]` / `[적응증]` (strip prefixes like `병력(4^...`), NEVER put dose into indication!
+   - `g_k_8_action_taken`: map `[의약품 등에 대한 조치]` (`1`=중단, `2`=감량, `3`=증량, `4`=투여량 유지, `9`=해당없음, `0`=모름).
+7. SERIOUSNESS CRITERIA (`reactions[].e_i_3_2_seriousness`):
+   - Check every criterion carefully regardless of spacing (e.g. `입원 또는 입원기간의 연장이 필요한 경우` or `입원 또는 입원 기간의 연장이 필요한 경우` -> `hospitalization: true`).
+8. LAB TESTS (`tests_and_procedures`):
+   - Match columns strictly by header: `검사일` (`YYYYMMDD`), `검사항목` (`f_r_2_1_test_name`), `검사결과(단위)` (split numeric value into `f_r_3_2_result_value` and unit into `f_r_3_3_result_unit`, or qualitative text into `f_r_3_4_unstructured_result`), `상세내용(정상범위 등)` (`f_r_4_normal_low` / `f_r_5_normal_high` / `f_r_6_comments`).
+   - Sort ascending by `f_r_1_test_date`.
+9. MEDDRA CANDIDATES & BILINGUAL NARRATIVES:
+   - Suggest 1-3 English MedDRA LLT/PT/SOC candidates (keep `llt_code` and `pt_code` as `null`).
+   - Write concise, accurate English (`h_1_case_narrative_en`) and Korean (`case_narrative_ko`) narratives strictly reflecting documented facts.
 10. Return ONLY a single valid JSON object with keys: `e2b`, `narratives`, and `unclear_or_missing_notes`.
 """
 
 
-def _build_extraction_user_prompt(pdf_markdown: str, filename: str) -> str:
+CONCOM_CHUNK_SYSTEM_PROMPT = """You are a Pharmacovigilance data extraction specialist.
+Extract ALL concomitant medication rows from the provided Markdown table chunk without skipping any row and without shifting columns.
+Rules:
+- `product_name`: value from `[제품명]`/`[의약품명]` (NEVER `"병용"`).
+- `substance_name`: ingredient name without stray spaces (null if not present).
+- `indication_ko` / `indication_en`: cleaned `[투여목적]`/`[적응증]` (strip prefixes like `병력(4^...`).
+- `dose_value`, `dose_unit`, `frequency_text`: from `[1회투여량]`, `[단위]`, `[투여횟수 및 빈도]`.
+- `start_date`, `end_date`: normalized `YYYYMMDD`/`YYYYMM`/`YYYY` (null if blank).
+- `ongoing`: true if checked (`☑`/`■`/`Y`), false if unchecked, null if absent.
+- `route`: from `[투여경로]`.
+- `action_taken`: ICH code (`1` withdrawn, `2` reduced, `3` increased, `4` not changed, `9` N/A, `0` unknown, or null).
+Return ONLY valid JSON: `{"concomitant_drugs": [...]}`.
+"""
+
+
+def _build_extraction_user_prompt(pdf_markdown: str, filename: str, *, skip_large_concom: bool = False) -> str:
     schema_hint = E2BR3Data.model_json_schema()
+    extra_note = (
+        "\nNOTE: Large concomitant-drug tables are extracted separately in Stage 2; "
+        "focus on all core case fields, medical history, adverse events, labs, and SUSPECT drugs.\n"
+        if skip_large_concom
+        else ""
+    )
     return (
         f"Source filename: {filename}\n"
         "Convert the following SAE Report Markdown into canonical ICH E2B(R3) JSON, "
-        "MedDRA LLT/PT candidate suggestions, and bilingual (EN/KO) Case Narratives.\n\n"
+        "MedDRA LLT/PT candidate suggestions, and bilingual (EN/KO) Case Narratives."
+        f"{extra_note}\n\n"
         "Output JSON structure:\n"
         "{\n"
         '  "e2b": <object matching E2BR3Data schema>,\n'
@@ -109,8 +136,111 @@ def _build_extraction_user_prompt(pdf_markdown: str, filename: str) -> str:
     )
 
 
+def _split_concomitant_markdown(markdown_text: str) -> tuple[str, list[str]]:
+    """If Markdown contains a huge concomitant-drug section (>20 lines), split it into core + 25-row chunks."""
+    m = re.search(
+        r"(?=(?:^|\n)(?:#+\s*)?(?:H\.\s*병용약물\s*정보|\[?의약품등\s*정보_병용\]?|병용약물\s*정보))",
+        markdown_text,
+    )
+    if not m:
+        return markdown_text, []
+
+    concom_start = m.start()
+    concom_part = markdown_text[concom_start:]
+    # Preserve investigator signature / excluded deleted rows at the end inside core_md
+    tail_match = re.search(r"\n(?:연구책임자\s*서명|조사자\s*서명|##\s*EXCLUDED\s*DELETED\s*ROWS)", concom_part)
+    tail_text = ""
+    if tail_match:
+        tail_text = concom_part[tail_match.start() :]
+        concom_only = concom_part[: tail_match.start()]
+    else:
+        concom_only = concom_part
+
+    table_data_lines = [ln for ln in concom_only.splitlines() if ln.startswith("|") and "| --- |" not in ln]
+    if len(table_data_lines) <= 20:
+        return markdown_text, []
+
+    core_md = markdown_text[:concom_start] + "\n\n[Concomitant medications omitted here — extracted in Stage 2 chunks]\n" + tail_text
+
+    # Build 25-row Markdown chunks retaining the table header line
+    header_line = table_data_lines[0]
+    sep_line = "| " + " | ".join(["---"] * max(1, header_line.count("|") - 1)) + " |"
+    row_lines = [ln for ln in table_data_lines[1:] if ln != header_line]
+    chunks: list[str] = []
+    chunk_size = 25
+    for i in range(0, len(row_lines), chunk_size):
+        batch = row_lines[i : i + chunk_size]
+        chunks.append("\n".join([header_line, sep_line, *batch]))
+    return core_md, chunks
+
+
+async def _extract_concomitant_chunks_via_llm(
+    chunks: list[str],
+    llm: BaseLLMProvider,
+    start_index: int = 2,
+) -> list[DrugItem]:
+    extracted: list[DrugItem] = []
+    for chunk in chunks:
+        res = await llm.generate_json(
+            CONCOM_CHUNK_SYSTEM_PROMPT,
+            f"Extract all concomitant drugs from this table chunk:\n\n{chunk}",
+            task_name="extract_concom_chunk",
+        )
+        for raw in res.get("concomitant_drugs") or []:
+            if not isinstance(raw, dict):
+                continue
+            prod = str(raw.get("product_name") or "").strip()
+            if not prod or prod in ("병용", "의심"):
+                continue
+            sub_clean = clean_substance_name(raw.get("substance_name"))
+            subs = [DrugSubstance(substance_name=sub_clean)] if sub_clean else lookup_known_substances(prod)
+            dose_val = str(raw.get("dose_value") or "").strip() or None
+            dose_unit = str(raw.get("dose_unit") or "").strip() or None
+            freq = str(raw.get("frequency_text") or "").strip() or None
+            dosage_text = " ".join(p for p in [f"{dose_val or ''}{dose_unit or ''}".strip(), freq or ""] if p) or None
+            route = str(raw.get("route") or "").strip() or None
+            ind_ko = str(raw.get("indication_ko") or "").strip() or None
+            ind_en = str(raw.get("indication_en") or "").strip() or None
+            act = str(raw.get("action_taken") or "").strip() or None
+            if act not in ("0", "1", "2", "3", "4", "9"):
+                act = None
+
+            extracted.append(
+                DrugItem(
+                    id=f"drug-{start_index + len(extracted)}",
+                    g_k_1_characterization="2",
+                    g_k_2_2_medicinal_product_name=prod,
+                    g_k_2_3_r_substances=subs,
+                    g_k_4_r_dosage=[
+                        DrugDosage(
+                            dose_value=dose_val,
+                            dose_unit=dose_unit,
+                            frequency_text=freq,
+                            start_date=str(raw.get("start_date") or "").strip() or None,
+                            end_date=str(raw.get("end_date") or "").strip() or None,
+                            ongoing=raw.get("ongoing") if isinstance(raw.get("ongoing"), bool) else None,
+                            route=route,
+                            route_e2b_code=map_route_to_e2b_code(route),
+                            dosage_text=dosage_text,
+                        )
+                    ],
+                    g_k_7_r_indications=[
+                        DrugIndication(
+                            verbatim=ind_ko or ind_en,
+                            indication_ko=ind_ko,
+                            indication_en=ind_en,
+                            meddra_pt_name=ind_en,
+                        )
+                    ]
+                    if (ind_ko or ind_en)
+                    else [],
+                    g_k_8_action_taken=act,  # type: ignore[arg-type]
+                )
+            )
+    return extracted
+
+
 def evaluate_icsr_validity(e2b: E2BR3Data) -> ICSRValidityCheck:
-    """Check the 4 minimum valid ICSR criteria: Patient, Suspect Drug, Adverse Event, Reporter."""
     p = e2b.patient
     has_patient = any(
         [
@@ -183,7 +313,6 @@ def build_field_flags(
     validity: ICSRValidityCheck,
     llm_notes: list[dict[str, Any]] | None = None,
 ) -> list[FieldFlag]:
-    """Compile deterministic missing/unclear/verification-required flags for HITL review."""
     flags: list[FieldFlag] = []
     seen_paths: set[str] = set()
 
@@ -245,7 +374,7 @@ def build_field_flags(
                 f"의심약물 #{idx+1} 성분명 (G.k.2.3.r)",
                 "warning",
                 "missing",
-                "PubMed 검색 및 E2B 보고를 위해 의심약물의 영문 성분명(Active Substance)을 입력해 주세요.",
+                "PubMed 검색 및 E2B 보고를 위해 의심약물의 성분명(Active Substance)을 입력해 주세요.",
             )
 
     for note in llm_notes or []:
@@ -264,10 +393,51 @@ def build_field_flags(
     return flags
 
 
+def _merge_header_parsed_safety_net(ai_e2b: E2BR3Data, det_e2b: E2BR3Data) -> None:
+    """Fill critical omissions if AI missed fields that the header-driven CDMS parser cleanly found."""
+    # Institution & Investigator / Reporter alignment
+    if not ai_e2b.study.institution_name_no and det_e2b.study.institution_name_no:
+        ai_e2b.study.institution_name_no = det_e2b.study.institution_name_no
+    if not ai_e2b.study.principal_investigator and det_e2b.study.principal_investigator:
+        ai_e2b.study.principal_investigator = det_e2b.study.principal_investigator
+    if not ai_e2b.study.subject_id and det_e2b.study.subject_id:
+        ai_e2b.study.subject_id = det_e2b.study.subject_id
+
+    if ai_e2b.reporters and det_e2b.reporters:
+        if not ai_e2b.reporters[0].c_2_r_2_1_organization and ai_e2b.study.institution_name_no:
+            ai_e2b.reporters[0].c_2_r_2_1_organization = ai_e2b.study.institution_name_no
+        if not ai_e2b.reporters[0].c_2_r_1_4_family_name and ai_e2b.study.principal_investigator:
+            ai_e2b.reporters[0].c_2_r_1_4_family_name = ai_e2b.study.principal_investigator
+    elif not ai_e2b.reporters and det_e2b.reporters:
+        ai_e2b.reporters = det_e2b.reporters
+
+    # Preserve checked seriousness checkboxes found deterministically
+    if ai_e2b.reactions and det_e2b.reactions:
+        ai_s = ai_e2b.reactions[0].e_i_3_2_seriousness
+        det_s = det_e2b.reactions[0].e_i_3_2_seriousness
+        for field in ("death", "life_threatening", "hospitalization", "disability", "congenital_anomaly", "other_medically_important"):
+            if getattr(det_s, field) is True and not getattr(ai_s, field):
+                setattr(ai_s, field, True)
+
+    # Preserve concomitant drugs if AI truncated or missed large concomitant lists (e.g., 88 rows)
+    ai_concom = [d for d in ai_e2b.drugs if d.g_k_1_characterization == "2"]
+    det_concom = [d for d in det_e2b.drugs if d.g_k_1_characterization == "2"]
+    if len(det_concom) > len(ai_concom) and (len(ai_concom) == 0 or len(det_concom) >= len(ai_concom) * 2):
+        ai_non_concom = [d for d in ai_e2b.drugs if d.g_k_1_characterization != "2"]
+        ai_e2b.drugs = ai_non_concom + det_concom
+        for idx, d in enumerate(ai_e2b.drugs, start=1):
+            d.id = f"drug-{idx}"
+
+
 def _postprocess_extracted_e2b(e2b: E2BR3Data) -> MedicalAssessment:
-    """Normalize extracted E2B fields (route codes, institution #, sorted labs, 15d target date) and seed MedicalAssessment."""
     if e2b.study.institution_name_no:
         e2b.study.institution_name_no = format_institution_with_hash(e2b.study.institution_name_no)
+
+    if e2b.reporters:
+        if not e2b.reporters[0].c_2_r_2_1_organization and e2b.study.institution_name_no:
+            e2b.reporters[0].c_2_r_2_1_organization = e2b.study.institution_name_no
+        if not e2b.reporters[0].c_2_r_1_4_family_name and e2b.study.principal_investigator:
+            e2b.reporters[0].c_2_r_1_4_family_name = e2b.study.principal_investigator
 
     if e2b.study.c_5_3_sponsor_study_number:
         e2b.safety_report.report_source = "solicited"
@@ -282,27 +452,26 @@ def _postprocess_extracted_e2b(e2b: E2BR3Data) -> MedicalAssessment:
     if e2b.safety_report.investigator_awareness_date and not e2b.safety_report.sponsor_awareness_date:
         e2b.safety_report.sponsor_awareness_date = e2b.safety_report.investigator_awareness_date
 
-    # Sort labs ascending by test date
     e2b.tests_and_procedures.sort(
         key=lambda lb: (lb.f_r_1_test_date or "99999999", lb.f_r_2_1_test_name or "")
     )
 
-    # Enrich missing route codes & known substances
     for drug in e2b.drugs:
+        for sub in drug.g_k_2_3_r_substances:
+            if sub.substance_name:
+                sub.substance_name = clean_substance_name(sub.substance_name)
         if not drug.g_k_2_3_r_substances and drug.g_k_2_2_medicinal_product_name:
             drug.g_k_2_3_r_substances = lookup_known_substances(drug.g_k_2_2_medicinal_product_name)
         for dos in drug.g_k_4_r_dosage:
             if not dos.route_e2b_code and dos.route:
                 dos.route_e2b_code = map_route_to_e2b_code(dos.route)
 
-    # Normalize MedDRA suggestions
     for rx in e2b.reactions:
         rx.meddra = normalize_meddra_coding(rx.meddra)
 
     if not e2b.safety_report.c_1_2_creation_date:
         e2b.safety_report.c_1_2_creation_date = datetime.now(timezone.utc).strftime("%Y%m%d")
 
-    # Seed MedicalAssessment & Section B prefill from extracted E2B
     rx0 = e2b.reactions[0] if e2b.reactions else None
     criteria: list[str] = []
     for rx in e2b.reactions:
@@ -367,25 +536,50 @@ async def extract_case_from_pdf(
     *,
     is_sample_mode: bool = False,
 ) -> CaseRecord:
-    """Convert SAE PDF -> Clean Markdown -> AI E2B(R3) JSON extraction (with zero-key fallback)."""
+    """Convert SAE PDF -> Clean Markdown -> Hybrid AI + Header-Driven E2B(R3) extraction."""
     pages, deleted_rows, markdown_text = parse_sae_pdf_detailed(pdf_bytes)
+    is_cdms = is_cdms_9block_saer(pages)
+    det_e2b: E2BR3Data | None = None
+    det_assessment: MedicalAssessment | None = None
+    det_narratives: CaseNarratives | None = None
+    if is_cdms:
+        det_e2b, det_assessment, det_narratives = parse_cdms_9block_saer(pages, filename=filename)
 
     llm_notes: list[dict[str, Any]] = []
     used_ai_primary = False
 
-    # 1. AI-FIRST PIPELINE: When a real LLM (Gemini/OpenAI/Anthropic) is configured,
-    #    ALWAYS extract E2B(R3) semantically from the clean Markdown so ANY EDC/protocol layout works!
     if llm.provider_name != "mock":
         try:
+            core_md, concom_chunks = _split_concomitant_markdown(markdown_text)
             raw_result = await llm.generate_json(
                 EXTRACTION_SYSTEM_PROMPT,
-                _build_extraction_user_prompt(markdown_text, filename),
+                _build_extraction_user_prompt(core_md, filename, skip_large_concom=bool(concom_chunks)),
                 task_name="extract_case",
-                context={"pdf_text": markdown_text, "filename": filename},
+                context={"pdf_text": core_md, "filename": filename},
             )
             e2b = E2BR3Data.model_validate(raw_result.get("e2b") or {})
             narratives = CaseNarratives.model_validate(raw_result.get("narratives") or {})
             llm_notes = raw_result.get("unclear_or_missing_notes") or []
+
+            # Stage 2: Extract large concomitant-drug tables in 25-row chunks without truncation
+            if concom_chunks:
+                # Prefer deterministic header-parsed concomitant drugs if clean; otherwise chunk via LLM
+                det_concom = [d for d in (det_e2b.drugs if det_e2b else []) if d.g_k_1_characterization == "2"]
+                if det_concom:
+                    non_concom = [d for d in e2b.drugs if d.g_k_1_characterization != "2"]
+                    e2b.drugs = non_concom + det_concom
+                else:
+                    chunk_drugs = await _extract_concomitant_chunks_via_llm(
+                        concom_chunks, llm, start_index=len(e2b.drugs) + 1
+                    )
+                    non_concom = [d for d in e2b.drugs if d.g_k_1_characterization != "2"]
+                    e2b.drugs = non_concom + chunk_drugs
+                for idx, d in enumerate(e2b.drugs, start=1):
+                    d.id = f"drug-{idx}"
+
+            if det_e2b is not None:
+                _merge_header_parsed_safety_net(e2b, det_e2b)
+
             medical_assessment = _postprocess_extracted_e2b(e2b)
             used_ai_primary = True
         except Exception as exc:
@@ -394,14 +588,13 @@ async def extract_case_from_pdf(
                     "path": "llm.extraction",
                     "label": "AI 추출 폴백 알림",
                     "reason": "verification_required",
-                    "message": f"AI({llm.provider_name}) 호출 중 오류가 발생하여 로컬 파서로 폴백했습니다: {exc}",
+                    "message": f"AI({llm.provider_name}) 호출 중 오류가 발생하여 헤더 기반 로컬 파서로 폴백했습니다: {exc}",
                 }
             )
 
-    # 2. Zero-key Mock / Fallback path
     if not used_ai_primary:
-        if is_cdms_9block_saer(pages):
-            e2b, medical_assessment, narratives = parse_cdms_9block_saer(pages, filename=filename)
+        if det_e2b is not None and det_assessment is not None and det_narratives is not None:
+            e2b, medical_assessment, narratives = det_e2b, det_assessment, det_narratives
             if e2b.reactions and e2b.reactions[0].term_en:
                 ae_en = e2b.reactions[0].term_en
                 e2b.reactions[0].meddra.candidates = [
@@ -444,7 +637,7 @@ async def extract_case_from_pdf(
             is_sample_mode=is_sample_mode,
             page_count=len(pages),
             extracted_at=datetime.now(timezone.utc).isoformat(),
-            llm_provider_used=llm.provider_name,
+            llm_provider_used=llm.provider_name if used_ai_primary else f"{llm.provider_name} (local-header-parser)",
             llm_model_used=llm.model_name,
             markdown_text=markdown_text,
             raw_pages=pages,
@@ -459,7 +652,6 @@ async def extract_case_from_pdf(
 
 
 def refresh_case_checks(case: CaseRecord) -> CaseRecord:
-    """Re-evaluate Valid ICSR 4-element status, field flags, and auto-calculated 15d target date after HITL edits."""
     case.icsr_validity = evaluate_icsr_validity(case.e2b)
     case.review_metadata.field_flags = build_field_flags(case.e2b, case.icsr_validity)
     sr = case.e2b.safety_report

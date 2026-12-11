@@ -511,31 +511,61 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
           <div className="space-y-2">
             {pt.d_7_1_r_medical_history.map((mh, idx) => (
               <div key={mh.id || idx} className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 sm:grid-cols-12">
-                <div className="sm:col-span-4">
-                  <input
-                    className={inputCls}
-                    value={mh.condition_verbatim ?? ''}
-                    placeholder="질환명 (Verbatim)"
-                    onChange={(e) => updateHistory(idx, { condition_verbatim: e.target.value || null })}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    className={inputCls}
-                    value={mh.start_date ?? ''}
-                    placeholder="시작일 (YYYYMMDD)"
-                    onChange={(e) => updateHistory(idx, { start_date: e.target.value || null })}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    className={inputCls}
-                    value={mh.end_date ?? ''}
-                    placeholder="종료일 (미기재)"
-                    onChange={(e) => updateHistory(idx, { end_date: e.target.value || null })}
-                  />
-                </div>
                 <div className="sm:col-span-3">
+                  <input
+                    className={inputCls}
+                    value={mh.condition_verbatim ?? mh.condition_ko ?? mh.condition_en ?? ''}
+                    placeholder="병력명 / 질환명"
+                    onChange={(e) =>
+                      updateHistory(idx, {
+                        condition_verbatim: e.target.value || null,
+                        condition_ko: e.target.value || null,
+                      })
+                    }
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <select
+                    className={inputCls}
+                    value={mh.continuing === null ? '' : mh.continuing ? 'true' : 'false'}
+                    onChange={(e) =>
+                      updateHistory(idx, {
+                        continuing: e.target.value === '' ? null : e.target.value === 'true',
+                      })
+                    }
+                  >
+                    <option value="">진행여부 미기재</option>
+                    <option value="true">현병력 (진행중)</option>
+                    <option value="false">과거병력 (종료)</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <input
+                    className={inputCls}
+                    value={mh.start_date_raw ?? mh.start_date ?? ''}
+                    placeholder="시작일 (YYYY-MM-DD)"
+                    onChange={(e) =>
+                      updateHistory(idx, {
+                        start_date_raw: e.target.value || null,
+                        start_date: e.target.value.replace(/\D/g, '') || null,
+                      })
+                    }
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <input
+                    className={inputCls}
+                    value={mh.end_date_raw ?? mh.end_date ?? ''}
+                    placeholder="종료일 (미기재)"
+                    onChange={(e) =>
+                      updateHistory(idx, {
+                        end_date_raw: e.target.value || null,
+                        end_date: e.target.value.replace(/\D/g, '') || null,
+                      })
+                    }
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <input
                     className={inputCls}
                     value={mh.comment ?? ''}

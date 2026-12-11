@@ -27,6 +27,7 @@ class GeminiProvider(BaseLLMProvider):
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
                 temperature=0.1,
+                max_output_tokens=32768,
                 response_mime_type="application/json",
             ),
         )

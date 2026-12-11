@@ -414,3 +414,165 @@ def test_ai_settings_api_and_key_links():
     client.put("/api/settings/ai", json={"active_provider": "openai", "clear_api_key": True})
     client.put("/api/settings/ai", json={"active_provider": "gemini", "model": "gemini-2.5-flash"})
 
+
+def test_second_edc_layout_and_88_concomitant_drugs():
+    """Regression test for alternate EDC layouts with different column order,
+    [의약품등 정보_의심]/[의약품등 정보_병용] (88 concomitant rows across pages),
+    no-space '입원기간', 현병력/과거병력, and combined '검사결과(단위)'."""
+    from app.schemas.case import ExtractedPage
+    from app.services.cdms_parser import parse_cdms_9block_saer
+    from app.services.extractor import _split_concomitant_markdown
+
+    # Page 1: 과제 정보, 환자 정보, 병력, 이상사례, 검사치, [의약품등 정보_의심] (2 suspect drugs)
+    page1 = ExtractedPage(
+        page_number=1,
+        text=(
+            "과제 정보\n"
+            "연구 계획서 번호: PMS-2026-NEW01\n"
+            "기관명: 서울중앙병원/007\n"
+            "조사자: 김의사\n"
+            "환자 정보\n"
+            "Subject No.: S007-015\n"
+            "이상사례 정보\n"
+            "☐ 사망을 초래하거나 생명을 위협하는 경우\n"
+            "☑ 입원 또는 입원기간의 연장이 필요한 경우\n"
+            "☐ 지속적 또는 중대한 장애나 기능 저하를 초래하는 경우\n"
+            "◉ 회복됨\n"
+            "◉ 가능함\n"
+            "검사치\n"
+            "[의약품등 정보_의심]\n"
+        ),
+        tables=[
+            [
+                ["과제번호", "PMS-2026-NEW01", "기관명", "서울중앙병원/007"],
+                ["조사자", "김의사", "Subject No.", "S007-015"],
+                ["최초인지일", "2026-03-10", "성별", "남"],
+                ["나이", "64세", "생년월일", "1962-04-UK"],
+            ],
+            # Medical history WITHOUT a No. column and with 현병력/과거병력
+            [
+                ["현병력/과거병력", "병력명", "시작일", "종료일", "비고"],
+                ["현병력", "고혈압[[Hypertension]]", "2018-02-01", "", "지속 치료 중"],
+                ["과거병력", "충수돌기염[[Appendicitis]]", "2005-07-10", "2005-07-20", "수술 완료"],
+            ],
+            # AE summary KV
+            [
+                ["이상사례명", "어지럼증[[Dizziness]]", "증상발현일", "2026-03-08"],
+                ["증상종료일", "2026-03-12", "관리번호", "ILD-2026-0099"],
+            ],
+            # Lab table WITHOUT No. column and with combined 검사결과(단위)
+            [
+                ["검사일", "검사항목", "검사결과(단위)", "상세내용"],
+                ["2026-03-09", "Hemoglobin", "13.4 g/dL", "12.0-16.0"],
+                ["2026-03-08", "AST", "48IU/L", "0-40"],
+                ["2026-03-08", "CRP", "<0.05 mg/dL", "정상"],
+            ],
+            # [의약품등 정보_의심] — columns ordered differently from ID-ATO-OS02
+            [
+                ["구분", "제품명", "1회투여량", "투여횟수 및 빈도", "투여경로", "투여시작일", "투여종료일", "의약품 등에 대한 조치", "투여목적"],
+                ["의심", "신약정A(아토르 바스타틴) 10mg", "10mg", "1일 1회", "경구(PO)", "2026-02-01", "2026-03-08", "1. 투여 중단", "이상지질혈증[[Dyslipidemia]]"],
+                ["의심", "신약정B(에제 티미브) 10mg", "10 mg", "QD", "Oral", "2026-02-01", "2026-03-08", "4. 투여량 유지", "이상지질혈증"],
+            ],
+        ],
+    )
+
+    # Pages 2-4: [의약품등 정보_병용] spanning 3 pages with 88 concomitant drugs (header only on page 2!)
+    concom_headers = ["구분", "제품명", "1회투여량", "투여횟수 및 빈도", "투여경로", "투여시작일", "투여종료일", "투여목적"]
+    concom_rows_all = [
+        ["병용", f"병용약물{i:02d}정", "5mg", "1일 1회", "경구", "2025-01-01", "", f"병력({i}^고혈압[[Hypertension]])"]
+        for i in range(1, 89)
+    ]
+    page2 = ExtractedPage(
+        page_number=2,
+        text="[의약품등 정보_병용]\n",
+        tables=[[concom_headers, *concom_rows_all[:30]]],
+    )
+    page3 = ExtractedPage(
+        page_number=3,
+        text="병용약물 계속\n",
+        tables=[concom_rows_all[30:60]],  # Continuation page without header row
+    )
+    page4 = ExtractedPage(
+        page_number=4,
+        text="병용약물 계속\n",
+        tables=[concom_rows_all[60:88]],  # Continuation page without header row
+    )
+
+    e2b, assessment, _ = parse_cdms_9block_saer([page1, page2, page3, page4], filename="PMS-2026-NEW01.pdf")
+
+    # 1. Institution, Investigator/Reporter, Subject No.
+    assert e2b.study.institution_name_no == "서울중앙병원/#007"
+    assert e2b.reporters[0].c_2_r_2_1_organization == "서울중앙병원/#007"
+    assert e2b.study.principal_investigator == "김의사"
+    assert e2b.reporters[0].c_2_r_1_4_family_name == "김의사"
+    assert e2b.study.subject_id == "S007-015"
+    assert e2b.patient.d_1_patient_id == "S007-015"
+
+    # 2. Medical History name + 현병력/과거병력 continuing flag
+    assert len(e2b.patient.d_7_1_r_medical_history) == 2
+    mh0, mh1 = e2b.patient.d_7_1_r_medical_history
+    assert mh0.condition_ko == "고혈압" and mh0.condition_en == "Hypertension"
+    assert mh0.start_date == "20180201"
+    assert mh0.continuing is True
+    assert mh1.condition_ko == "충수돌기염" and mh1.continuing is False
+
+    # 3. Suspect drugs (2) — zero column shifting + no spaces in substance name
+    suspects = [d for d in e2b.drugs if d.g_k_1_characterization == "1"]
+    concoms = [d for d in e2b.drugs if d.g_k_1_characterization == "2"]
+    assert len(suspects) == 2
+    assert len(concoms) == 88  # All 88 concomitant drugs across 3 pages!
+
+    s0 = suspects[0]
+    assert s0.g_k_2_2_medicinal_product_name != "의심"
+    assert "신약정A" in (s0.g_k_2_2_medicinal_product_name or "")
+    assert any(sub.substance_name == "아토르바스타틴" for sub in s0.g_k_2_3_r_substances)
+    assert s0.g_k_8_action_taken == "1"
+    d0 = s0.g_k_4_r_dosage[0]
+    assert d0.dosage_text == "10mg 1일 1회"
+    assert "2026" not in (d0.dosage_text or "")
+    assert d0.route == "경구(PO)" and d0.route_e2b_code == "048"
+    assert d0.start_date == "20260201"
+    assert d0.end_date == "20260308"
+    assert s0.g_k_7_r_indications[0].indication_ko == "이상지질혈증"
+    assert s0.g_k_7_r_indications[0].indication_en == "Dyslipidemia"
+
+    assert suspects[1].g_k_8_action_taken == "4"
+    assert any(sub.substance_name == "에제티미브" for sub in suspects[1].g_k_2_3_r_substances)
+    assert concoms[0].g_k_2_2_medicinal_product_name == "병용약물01정"
+    assert concoms[-1].g_k_2_2_medicinal_product_name == "병용약물88정"
+
+    # 4. Seriousness: no-space '입원기간' checked, unchecked '사망' stays False
+    ser = e2b.reactions[0].e_i_3_2_seriousness
+    assert ser.hospitalization is True
+    assert ser.death is False
+    assert ser.life_threatening is False
+    assert assessment.seriousness.is_serious is True
+
+    # 5. Labs: sorted by date, correct columns, combined value+unit split cleanly
+    labs = e2b.tests_and_procedures
+    assert len(labs) == 3
+    assert labs[0].f_r_1_test_date == "20260308"
+    ast_lab = next(lb for lb in labs if lb.f_r_2_1_test_name == "AST")
+    assert ast_lab.f_r_3_2_result_value == "48" and ast_lab.f_r_3_3_result_unit == "IU/L"
+    assert ast_lab.f_r_4_normal_low == "0" and ast_lab.f_r_5_normal_high == "40"
+    hb_lab = next(lb for lb in labs if lb.f_r_2_1_test_name == "Hemoglobin")
+    assert hb_lab.f_r_1_test_date == "20260309"
+    assert hb_lab.f_r_3_2_result_value == "13.4" and hb_lab.f_r_3_3_result_unit == "g/dL"
+    crp_lab = next(lb for lb in labs if lb.f_r_2_1_test_name == "CRP")
+    assert crp_lab.f_r_3_2_result_value == "<0.05" and crp_lab.f_r_3_3_result_unit == "mg/dL"
+
+    # 6. Markdown chunking for 88 concomitant rows splits into 4 chunks (25+25+25+13)
+    md_lines = [
+        "# Core Report",
+        "[의약품등 정보_병용]",
+        "| " + " | ".join(concom_headers) + " |",
+        "| " + " | ".join(["---"] * len(concom_headers)) + " |",
+        *["| " + " | ".join(r) + " |" for r in concom_rows_all],
+        "조사자 서명: 김의사",
+    ]
+    core_md, chunks = _split_concomitant_markdown("\n".join(md_lines))
+    assert len(chunks) == 4
+    assert "조사자 서명: 김의사" in core_md
+    assert "병용약물88정" in chunks[-1]
+
+
