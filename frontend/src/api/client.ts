@@ -93,6 +93,20 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
+  async deleteCase(caseId: string): Promise<{ deleted: string }> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}`, {
+      method: 'DELETE',
+    });
+    return handleResponse<{ deleted: string }>(resp);
+  },
+
+  async deleteAllCases(): Promise<{ deleted_count: number }> {
+    const resp = await fetch(`${API_BASE}/api/cases`, {
+      method: 'DELETE',
+    });
+    return handleResponse<{ deleted_count: number }>(resp);
+  },
+
   async uploadPdf(file: File, runPubmed = false): Promise<CaseRecord> {
     const form = new FormData();
     form.append('file', file);

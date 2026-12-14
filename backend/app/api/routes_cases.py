@@ -224,6 +224,13 @@ async def regenerate_narratives(case_id: str) -> CaseRecord:
     return case
 
 
+@router.delete("")
+async def delete_all_cases() -> dict:
+    """Delete all saved SAE cases and uploaded source files (preserves AI settings)."""
+    deleted_count = repo.delete_all()
+    return {"deleted_count": deleted_count}
+
+
 @router.delete("/{case_id}")
 async def delete_case(case_id: str) -> dict:
     if not repo.delete(case_id):

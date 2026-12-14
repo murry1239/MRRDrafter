@@ -753,9 +753,13 @@ def test_multi_sae_excel_upload_json_e2b_and_lit4mrr_selection():
     selected_pmids = [a["pmid"] for a in sel_data["medical_assessment"]["pubmed"]["articles"] if a["selected_for_mrr"]]
     assert selected_pmids == ["11111111", "33333333"]
 
-    # Cleanup
-    for c in cases:
-        client.delete(f"/api/cases/{c['case_id']}")
+    # Verify single delete and bulk delete
+    del_one = client.delete(f"/api/cases/{cases[0]['case_id']}")
+    assert del_one.status_code == 200
+    del_all = client.delete("/api/cases")
+    assert del_all.status_code == 200
+    assert del_all.json()["deleted_count"] >= 1
+    assert client.get("/api/cases").json() == []
 
 
 

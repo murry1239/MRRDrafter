@@ -44,10 +44,26 @@ class CaseRepository:
 
     def delete(self, case_id: str) -> bool:
         path = self._case_path(case_id)
+        safe_id = "".join(ch for ch in case_id if ch.isalnum() or ch in ("-", "_"))
+        deleted = False
         if path.exists():
             path.unlink()
-            return True
-        return False
+            deleted = True
+        for up in self.uploads_dir.glob(f"{safe_id}_*"):
+            if up.is_file():
+                up.unlink()
+        return deleted
+
+    def delete_all(self) -> int:
+        count = 0
+        for path in self.cases_dir.glob("*.json"):
+            if path.is_file():
+                path.unlink()
+                count += 1
+        for up in self.uploads_dir.iterdir():
+            if up.is_file():
+                up.unlink()
+        return count
 
     def save_upload(self, case_id: str, filename: str, content: bytes) -> Path:
         import re

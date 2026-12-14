@@ -21,6 +21,8 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { api } from './api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
@@ -242,6 +244,53 @@ export default function App() {
       showToast('error', `XML 미리보기 실패: ${(err as Error).message}`);
     } finally {
       setLoadingXml(false);
+    }
+  };
+
+  const handleDeleteCase = async (target: CaseRecord) => {
+    const label = target.source_document.batch_label || target.case_id;
+    if (!window.confirm(`케이스 [${label}]을(를) 삭제하시겠습니까?\n(로컬에 저장된 케이스 JSON 및 업로드 원본 파일도 함께 삭제됩니다.)`)) {
+      return;
+    }
+    try {
+      await api.deleteCase(target.case_id);
+      const remaining = recentCases.filter((c) => c.case_id !== target.case_id);
+      setRecentCases(remaining);
+      if (activeCase?.case_id === target.case_id) {
+        if (remaining.length > 0) {
+          await openCase(remaining[0]);
+        } else {
+          setActiveCase(null);
+          setValidation(null);
+          setXmlPreview(null);
+          setDirty(false);
+        }
+      }
+      showToast('success', `케이스 [${label}]이(가) 삭제되었습니다.`);
+    } catch (err) {
+      showToast('error', `케이스 삭제 실패: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDeleteAllCases = async () => {
+    if (recentCases.length === 0) return;
+    if (
+      !window.confirm(
+        `저장된 모든 SAE 케이스(${recentCases.length}건)와 업로드 원본 파일을 삭제하시겠습니까?\n(AI API 키 설정은 유지됩니다.)`,
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.deleteAllCases();
+      setRecentCases([]);
+      setActiveCase(null);
+      setValidation(null);
+      setXmlPreview(null);
+      setDirty(false);
+      showToast('success', `총 ${res.deleted_count}건의 SAE 케이스를 모두 삭제했습니다.`);
+    } catch (err) {
+      showToast('error', `전체 삭제 실패: ${(err as Error).message}`);
     }
   };
 
@@ -489,11 +538,21 @@ export default function App() {
           {/* Loaded Cases Selector (Ideal for switching between multi-SAE Excel rows & PDFs on ONE screen) */}
           {recentCases.length > 0 && (
             <div className="border-t border-slate-100 pt-3">
-              <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-700">
-                <span>작업 중인 SAE 케이스 선택 ({recentCases.length}건)</span>
-                <span className="text-[11px] font-normal text-slate-500">
-                  클릭하면 아래 2~6단계 화면이 선택한 케이스로 즉시 전환됩니다.
-                </span>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700">
+                <div className="flex items-center gap-2">
+                  <span>작업 중인 SAE 케이스 선택 ({recentCases.length}건)</span>
+                  <span className="text-[11px] font-normal text-slate-500">
+                    · 케이스 클릭으로 전환, × 버튼으로 개별 삭제
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteAllCases()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  전체 삭제 ({recentCases.length}건)
+                </button>
               </div>
               <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
                 {recentCases.map((c) => {
@@ -501,37 +560,53 @@ export default function App() {
                   const rx = c.e2b.reactions[0];
                   const isExcel = c.source_document.source_format === 'excel';
                   return (
-                    <button
+                    <div
                       key={c.case_id}
-                      type="button"
-                      onClick={() => void openCase(c)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                      className={`inline-flex items-center rounded-lg border text-xs transition ${
                         isActive
                           ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
                           : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      <span
-                        className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
-                          isExcel
-                            ? isActive
-                              ? 'bg-emerald-500 text-white'
-                              : 'bg-emerald-100 text-emerald-800'
-                            : isActive
-                              ? 'bg-blue-500 text-white'
-                              : 'bg-blue-100 text-blue-800'
+                      <button
+                        type="button"
+                        onClick={() => void openCase(c)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-left cursor-pointer"
+                      >
+                        <span
+                          className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                            isExcel
+                              ? isActive
+                                ? 'bg-emerald-500 text-white'
+                                : 'bg-emerald-100 text-emerald-800'
+                              : isActive
+                                ? 'bg-blue-500 text-white'
+                                : 'bg-blue-100 text-blue-800'
+                          }`}
+                        >
+                          {isExcel ? 'XLSX' : 'PDF'}
+                        </span>
+                        <span className="font-semibold">
+                          {c.source_document.batch_label ||
+                            `${c.e2b.study.subject_id || c.case_id} · ${rx?.term_en || rx?.e_i_1_1a_verbatim_term || c.source_document.filename}`}
+                        </span>
+                        {c.review_metadata.approved_for_export && (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCase(c)}
+                        title="이 케이스 삭제"
+                        className={`mr-1 rounded p-1 transition cursor-pointer ${
+                          isActive
+                            ? 'text-slate-300 hover:bg-slate-700 hover:text-rose-300'
+                            : 'text-slate-400 hover:bg-rose-100 hover:text-rose-700'
                         }`}
                       >
-                        {isExcel ? 'XLSX' : 'PDF'}
-                      </span>
-                      <span className="font-semibold">
-                        {c.source_document.batch_label ||
-                          `${c.e2b.study.subject_id || c.case_id} · ${rx?.term_en || rx?.e_i_1_1a_verbatim_term || c.source_document.filename}`}
-                      </span>
-                      {c.review_metadata.approved_for_export && (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                      )}
-                    </button>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
