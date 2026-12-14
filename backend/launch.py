@@ -44,7 +44,7 @@ def main() -> None:
         sys.path.insert(0, str(BACKEND_DIR))
 
     print("============================================================", flush=True)
-    print("  MRRDrafter 0.1 Server Starting...", flush=True)
+    print("  MRRDrafter 0.2 Server Starting...", flush=True)
     print(f"  Web UI : {URL}", flush=True)
     print(f"  API Doc: {URL}/docs", flush=True)
     print("  Press Ctrl+C or close this window to stop the server.", flush=True)

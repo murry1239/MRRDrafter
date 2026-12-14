@@ -6,7 +6,7 @@ set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 
 echo ============================================================
-echo   MRRDrafter 0.1 - Windows One-Click Launcher
+echo   MRRDrafter 0.2 - Windows One-Click Launcher
 echo ============================================================
 echo Folder: %ROOT_DIR%
 echo.
@@ -40,7 +40,6 @@ copy "%ROOT_DIR%\.env.example" "%ROOT_DIR%\.env" >nul
 
 :CHECK_VENV
 set "VENV_PY=%ROOT_DIR%\backend\.venv\Scripts\python.exe"
-set "VENV_UVICORN=%ROOT_DIR%\backend\.venv\Scripts\uvicorn.exe"
 
 if exist "%VENV_PY%" goto :CHECK_DEPS
 echo [2/3] Creating virtual environment in backend\.venv...
@@ -48,8 +47,9 @@ echo [2/3] Creating virtual environment in backend\.venv...
 if errorlevel 1 goto :ERR_VENV
 
 :CHECK_DEPS
-if exist "%VENV_UVICORN%" goto :START_SERVER
-echo [2/3] Installing Python packages - first run only, takes 1-2 min...
+"%VENV_PY%" -c "import uvicorn, fastapi, pdfplumber, openpyxl, requests, docx, lxml" >nul 2>&1
+if not errorlevel 1 goto :START_SERVER
+echo [2/3] Installing or updating required Python packages...
 "%VENV_PY%" -m pip install --upgrade pip
 "%VENV_PY%" -m pip install -r "%ROOT_DIR%\backend\requirements.txt"
 if errorlevel 1 goto :ERR_PIP
@@ -71,7 +71,7 @@ exit /b 1
 :START_SERVER
 echo [2/3] Python environment is ready.
 echo.
-echo [3/3] Starting MRRDrafter 0.1 server...
+echo [3/3] Starting MRRDrafter 0.2 server...
 echo       Browser will open automatically at http://127.0.0.1:8000
 echo.
 
