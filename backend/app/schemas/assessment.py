@@ -58,8 +58,9 @@ class PubMedArticle(BaseModel):
 
 
 class PubMedSearchResult(BaseModel):
-    """Literature search session state for 문헌검색기4MRR."""
+    """Literature search session state for 문헌검색기4MRR (PubMed or Consensus)."""
 
+    search_source: Literal["pubmed", "consensus"] = "pubmed"
     site: str = "PubMed"
     drug_terms: list[str] = Field(default_factory=list)
     ae_terms: list[str] = Field(default_factory=list)
@@ -70,7 +71,7 @@ class PubMedSearchResult(BaseModel):
     selected_numbers: list[int] = Field(default_factory=list)
     queries_used: list[str] = Field(default_factory=list)
     searched_at: Optional[str] = None
-    source_status: Literal["live_pubmed", "not_searched", "api_error"] = "not_searched"
+    source_status: Literal["live_pubmed", "live_consensus", "not_searched", "api_error"] = "not_searched"
     error_message: Optional[str] = None
     articles: list[PubMedArticle] = Field(default_factory=list)
 

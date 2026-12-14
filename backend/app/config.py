@@ -32,8 +32,11 @@ class Settings(BaseSettings):
     # PubMed NCBI E-utilities
     ncbi_email: str = Field(default="mrrdrafter@example.com", alias="NCBI_EMAIL")
     ncbi_api_key: str = Field(default="", alias="NCBI_API_KEY")
-    ncbi_tool_name: str = Field(default="MRRDrafter_0.1", alias="NCBI_TOOL_NAME")
+    ncbi_tool_name: str = Field(default="MRRDrafter_0.2", alias="NCBI_TOOL_NAME")
     pubmed_max_results: int = Field(default=8, alias="PUBMED_MAX_RESULTS")
+
+    # Consensus Official REST API
+    consensus_api_key: str = Field(default="", alias="CONSENSUS_API_KEY")
 
     # Server & storage
     backend_host: str = Field(default="0.0.0.0", alias="BACKEND_HOST")

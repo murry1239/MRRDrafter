@@ -42,18 +42,25 @@ MONTHS = {
 MONTH_ABBR = {v: k for k, v in MONTHS.items()}
 NO_ABSTRACT = "초록 확인 안됨"
 
-SiteId = Literal["PubMed", "KoreaMed", "RISS", "국회도서관"]
+SiteId = Literal["PubMed", "Consensus", "KoreaMed", "RISS", "국회도서관"]
+SearchSource = Literal["pubmed", "consensus"]
 AIMode = Literal["translate", "summary", "none"]
 
 FILE_TAGS = {
     "PubMed": "Pubmed",
+    "Consensus": "Consensus",
     "KoreaMed": "Koreamed",
     "RISS": "RISS",
     "국회도서관": "NAL",
 }
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+CONSENSUS_SEARCH_URL = "https://api.consensus.app/v1/search"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MRRDrafter-4MRR/1.0"}
+
+
+class ConsensusAPIError(Exception):
+    """User-facing error raised when Consensus REST API fails (missing key, 401, 429, network)."""
 
 
 _COMMON_TRANSLATE_PROMPT = """당신은 제약회사 의학부를 위한 의학 문헌 번역가입니다.
@@ -466,6 +473,217 @@ async def search_riss_4mrr(
     return query_desc, list(found_map.values())
 
 
+def build_consensus_query(drug_terms: list[str], ae_terms: list[str]) -> str:
+    """Build non-PII medical keyword query for Consensus REST API ([의심약물명 + 이상사례명])."""
+    parts = [p for p in [" ".join(drug_terms).strip(), " ".join(ae_terms).strip()] if p]
+    return " ".join(parts).strip()
+
+
+def _clean_doi(raw: Any) -> Optional[str]:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    s = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^doi:\s*", "", s, flags=re.IGNORECASE)
+    return s.strip() or None
+
+
+def _parse_consensus_authors(raw_authors: Any) -> list[str]:
+    if not raw_authors:
+        return []
+    if isinstance(raw_authors, str):
+        return [a.strip() for a in raw_authors.split(",") if a.strip()]
+    out: list[str] = []
+    if isinstance(raw_authors, list):
+        for a in raw_authors:
+            if isinstance(a, str) and a.strip():
+                out.append(a.strip())
+            elif isinstance(a, dict):
+                name = (
+                    a.get("name")
+                    or a.get("full_name")
+                    or " ".join(x for x in [str(a.get("first_name") or "").strip(), str(a.get("last_name") or "").strip()] if x)
+                )
+                if name and str(name).strip():
+                    out.append(str(name).strip())
+    return out
+
+
+def _extract_consensus_text(item: dict[str, Any]) -> str:
+    """Defensively assemble abstract / key takeaway / full-text excerpts from a Consensus search result."""
+    abstract = str(item.get("abstract") or "").strip()
+    takeaway = str(
+        item.get("takeaway")
+        or item.get("display_text")
+        or item.get("claim")
+        or item.get("summary")
+        or ""
+    ).strip()
+
+    chunks_raw = item.get("full_text_chunks") or item.get("excerpts") or []
+    chunk_lines: list[str] = []
+    if isinstance(chunks_raw, list):
+        for ch in chunks_raw:
+            if isinstance(ch, str) and ch.strip():
+                chunk_lines.append(ch.strip())
+            elif isinstance(ch, dict):
+                sec = str(ch.get("section") or ch.get("heading") or "").strip()
+                txt = str(ch.get("text") or ch.get("content") or ch.get("passage") or "").strip()
+                if txt:
+                    chunk_lines.append(f"[{sec}] {txt}" if sec else txt)
+
+    parts: list[str] = []
+    if takeaway and takeaway.lower() not in abstract.lower():
+        parts.append(f"Key Takeaway: {takeaway}")
+    if abstract:
+        parts.append(abstract)
+    if chunk_lines:
+        parts.append("\n".join(chunk_lines))
+    return "\n\n".join(parts).strip()
+
+
+def _parse_consensus_item(item: dict[str, Any], index: int) -> PubMedArticle:
+    title = str(item.get("title") or item.get("paper_title") or "(제목 없음)").strip()
+    authors = _parse_consensus_authors(item.get("authors"))
+
+    journal_raw = item.get("journal_name") or item.get("journal") or item.get("venue") or ""
+    if isinstance(journal_raw, dict):
+        journal = str(journal_raw.get("name") or journal_raw.get("title") or "").strip()
+    else:
+        journal = str(journal_raw).strip()
+
+    year_raw = item.get("publish_year") or item.get("year") or item.get("publication_year") or ""
+    year_s = str(int(year_raw)) if isinstance(year_raw, (int, float)) and int(year_raw) > 0 else re.sub(r"\D", "", str(year_raw))[:4]
+    month_raw = item.get("publish_month") or item.get("month")
+    month_num = _parse_month(str(month_raw)) if month_raw is not None else None
+
+    doi = _clean_doi(item.get("doi"))
+    raw_pmid = str(item.get("pmid") or "").strip()
+    paper_id = str(item.get("paper_id") or item.get("id") or "").strip()
+    identifier = raw_pmid or (f"CONS-{paper_id}" if paper_id else f"CONS-{index}")
+
+    url = str(
+        item.get("url")
+        or item.get("consensus_url")
+        or item.get("paper_url")
+        or (f"https://doi.org/{doi}" if doi else "")
+    ).strip()
+
+    study_type = str(item.get("study_type") or item.get("study_design") or "").strip() or None
+    bib_parts = [year_s]
+    if month_num and month_num in MONTH_ABBR:
+        bib_parts.append(MONTH_ABBR[month_num])
+    bib = (" ".join(p for p in bib_parts if p) + ".") if any(bib_parts) else ""
+
+    remarks: list[str] = ["Consensus REST API"]
+    cites = item.get("citation_count")
+    if isinstance(cites, int):
+        remarks.append(f"인용수: {cites}회")
+
+    abstract_en = _extract_consensus_text(item)
+    return PubMedArticle(
+        number=index,
+        source="Consensus",
+        pmid=identifier,
+        title=title,
+        authors=authors,
+        journal=journal.rstrip("."),
+        pub_year=year_s,
+        pub_month=month_num,
+        bib=bib,
+        citation=format_citation(authors, journal.rstrip("."), bib),
+        doi=doi,
+        pubmed_url=url,
+        abstract=abstract_en,
+        study_type=study_type,
+        remark=" · ".join(remarks),
+        selected_for_mrr=False,
+    )
+
+
+async def search_consensus_4mrr(
+    drug_terms: list[str],
+    ae_terms: list[str],
+    date_from: Optional[date],
+    date_to: Optional[date],
+    *,
+    consensus_api_key: str,
+    max_results: int = 20,
+) -> tuple[str, list[PubMedArticle]]:
+    """Search official Consensus REST API (GET https://api.consensus.app/v1/search) using non-PII keywords only."""
+    api_key = (consensus_api_key or "").strip()
+    if not api_key:
+        raise ConsensusAPIError(
+            "CONSENSUS_API_KEY가 설정되지 않았습니다. 프로젝트 폴더의 .env 파일에 CONSENSUS_API_KEY를 입력한 뒤 다시 검색해 주세요."
+        )
+
+    query = build_consensus_query(drug_terms, ae_terms)
+    params: dict[str, Any] = {
+        "query": query,
+        "page_size": max(1, min(max_results, 50)),
+    }
+    if date_from:
+        params["year_min"] = date_from.year
+    if date_to:
+        params["year_max"] = date_to.year
+
+    headers = {
+        "x-api-key": api_key,
+        "Accept": "application/json",
+        "User-Agent": HEADERS["User-Agent"],
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(CONSENSUS_SEARCH_URL, headers=headers, params=params)
+    except httpx.TimeoutException as exc:
+        raise ConsensusAPIError(
+            "Consensus API 응답 시간이 초과되었습니다. 잠시 후 다시 시도하거나 PubMed 검색을 이용해 주세요."
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ConsensusAPIError(
+            f"Consensus API 네트워크 연결에 실패했습니다. 인터넷 연결 또는 사내 방화벽/프록시 설정을 확인해 주세요. ({type(exc).__name__})"
+        ) from exc
+
+    if resp.status_code in (401, 403):
+        raise ConsensusAPIError(
+            f"Consensus API 인증에 실패했습니다 (HTTP {resp.status_code}). .env 파일의 CONSENSUS_API_KEY가 올바른지 확인해 주세요."
+        )
+    if resp.status_code == 429:
+        raise ConsensusAPIError(
+            "Consensus API 호출 한도(월간/분당 제한)를 초과했습니다 (HTTP 429). 한도 초기화 후 다시 시도하거나 PubMed 검색을 이용해 주세요."
+        )
+    if resp.status_code >= 400:
+        detail = ""
+        try:
+            err_json = resp.json()
+            detail = str(err_json.get("detail") or err_json.get("message") or err_json.get("error") or "")
+        except Exception:
+            detail = resp.text[:200]
+        raise ConsensusAPIError(
+            f"Consensus API 요청이 실패했습니다 (HTTP {resp.status_code}){(': ' + detail) if detail else ''}."
+        )
+
+    try:
+        data = resp.json()
+    except Exception as exc:
+        raise ConsensusAPIError("Consensus API 응답 JSON을 해석하지 못했습니다.") from exc
+
+    raw_results = data.get("results")
+    if not isinstance(raw_results, list):
+        raw_results = data.get("papers") if isinstance(data.get("papers"), list) else []
+
+    articles: list[PubMedArticle] = []
+    for idx, item in enumerate(raw_results[:max_results], start=1):
+        if isinstance(item, dict):
+            articles.append(_parse_consensus_item(item, idx))
+
+    query_display = query
+    if date_from or date_to:
+        query_display += f" (year: {date_from.year if date_from else ''}~{date_to.year if date_to else ''})"
+    return query_display, articles
+
+
 # ---------------------------------------------------------------------------
 # AI Translation / Summarization (ONLY AI call in the entire MRRDrafter app!)
 # ---------------------------------------------------------------------------
@@ -508,7 +726,7 @@ async def translate_articles_with_ai(
                     continue
                 if row.get("titleKo"):
                     art.title_ko = str(row["titleKo"]).strip()
-                if row.get("studyType"):
+                if row.get("studyType") and not art.study_type:
                     art.study_type = str(row["studyType"]).strip()
                 if row.get("abstractKo"):
                     art.abstract_ko = str(row["abstractKo"]).strip()
@@ -520,22 +738,27 @@ async def translate_articles_with_ai(
     return translated_count, error_note
 
 
-def sort_and_number_articles(articles: list[PubMedArticle]) -> list[PubMedArticle]:
-    """Sort newest-first (exact LTR-ID order) and assign 1-based Excel row numbers."""
-    sorted_arts = sorted(
-        articles,
-        key=lambda a: (-(int(a.pub_year) if (a.pub_year or "").isdigit() else 0), -(a.pub_month or 0), a.pmid),
+def sort_and_number_articles(articles: list[PubMedArticle], *, preserve_order: bool = False) -> list[PubMedArticle]:
+    """Sort newest-first (for PubMed/KoreaMed/RISS) or preserve relevance order (for Consensus) and assign 1..N."""
+    ordered = (
+        list(articles)
+        if preserve_order
+        else sorted(
+            articles,
+            key=lambda a: (-(int(a.pub_year) if (a.pub_year or "").isdigit() else 0), -(a.pub_month or 0), a.pmid),
+        )
     )
-    for idx, a in enumerate(sorted_arts, start=1):
+    for idx, a in enumerate(ordered, start=1):
         a.number = idx
         if not a.citation:
             a.citation = format_citation(a.authors, a.journal, a.bib or (f"{a.pub_year}." if a.pub_year else ""))
-    return sorted_arts
+    return ordered
 
 
 async def run_literature_search_4mrr(
     case: CaseRecord,
     *,
+    search_source: Optional[SearchSource] = None,
     site: SiteId = "PubMed",
     drug_terms: list[str] | str | None = None,
     ae_terms: list[str] | str | None = None,
@@ -547,20 +770,43 @@ async def run_literature_search_4mrr(
     llm: Optional[BaseLLMProvider] = None,
     ncbi_email: str = "mrrdrafter@example.com",
     ncbi_api_key: str = "",
+    consensus_api_key: str = "",
 ) -> PubMedSearchResult:
-    """Execute 문헌검색기4MRR search + optional AI Korean translation (ONLY AI step in MRRDrafter)."""
+    """Execute 문헌검색기4MRR single-source search (PubMed OR Consensus) + optional AI Korean translation (Zero-PII)."""
     default_drugs, default_aes = suggest_default_keywords_from_case(case)
     drugs = _split_csv_terms(drug_terms) or default_drugs
     aes = _split_csv_terms(ae_terms) or default_aes
     if not drugs:
         raise ValueError("의심약물명(또는 성분명)을 입력해 주세요.")
 
+    # Resolve exclusive single-source branch
+    resolved_source: SearchSource = (
+        search_source
+        if search_source in ("pubmed", "consensus")
+        else ("consensus" if site == "Consensus" else "pubmed")
+    )
+    effective_site: SiteId = "Consensus" if resolved_source == "consensus" else (
+        site if site in ("PubMed", "KoreaMed", "RISS", "국회도서관") else "PubMed"
+    )
+
     today = date.today()
     d_to = date_to or today
     d_from = date_from or date(d_to.year - 5, 1, 1)
     searched_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    if site == "PubMed":
+    # STRICT SINGLE-SOURCE BRANCHING: never calls both PubMed and Consensus
+    if resolved_source == "consensus":
+        query, articles = await search_consensus_4mrr(
+            drugs,
+            aes,
+            d_from,
+            d_to,
+            consensus_api_key=consensus_api_key,
+            max_results=max_results,
+        )
+        articles = sort_and_number_articles(articles, preserve_order=True)
+        source_status: Literal["live_pubmed", "live_consensus", "not_searched", "api_error"] = "live_consensus"
+    elif effective_site == "PubMed":
         query, articles = await search_pubmed_4mrr(
             drugs,
             aes,
@@ -571,23 +817,27 @@ async def run_literature_search_4mrr(
             ncbi_email=ncbi_email,
             ncbi_api_key=ncbi_api_key,
         )
-    elif site == "KoreaMed":
+        articles = sort_and_number_articles(articles, preserve_order=False)
+        source_status = "live_pubmed"
+    elif effective_site == "KoreaMed":
         query, articles = await search_koreamed_4mrr(
             drugs, aes, d_from.year, d_to.year, max_results=max_results
         )
-    elif site == "RISS":
+        articles = sort_and_number_articles(articles, preserve_order=False)
+        source_status = "live_pubmed"
+    elif effective_site == "RISS":
         query, articles = await search_riss_4mrr(
             drugs, aes, d_from.year, d_to.year, max_results=max_results
         )
-    elif site == "국회도서관":
+        articles = sort_and_number_articles(articles, preserve_order=False)
+        source_status = "live_pubmed"
+    elif effective_site == "국회도서관":
         raise ValueError(
             "국회도서관 자동 검색은 사용자 로컬 PC의 Edge/Chrome + Playwright 환경(LTR-ID 문헌검색기4MRR 단독 앱)에서 실행하거나, "
-            "웹 화면에서는 PubMed / KoreaMed / RISS를 선택해 주세요."
+            "웹 화면에서는 PubMed 또는 Consensus를 선택해 주세요."
         )
     else:
-        raise ValueError(f"지원하지 않는 문헌 검색 사이트입니다: {site}")
-
-    articles = sort_and_number_articles(articles)
+        raise ValueError(f"지원하지 않는 문헌 검색 사이트입니다: {effective_site}")
 
     ai_model_used: Optional[str] = None
     ai_error: Optional[str] = None
@@ -596,7 +846,8 @@ async def run_literature_search_4mrr(
         ai_model_used = f"{llm.provider_name} · {llm.model_name}"
 
     return PubMedSearchResult(
-        site=site,
+        search_source=resolved_source,
+        site=effective_site,
         drug_terms=drugs,
         ae_terms=aes,
         date_from=d_from.strftime("%Y-%m-%d"),
@@ -606,7 +857,7 @@ async def run_literature_search_4mrr(
         selected_numbers=[],
         queries_used=[query],
         searched_at=searched_at,
-        source_status="live_pubmed",
+        source_status=source_status,
         error_message=ai_error,
         articles=articles,
     )

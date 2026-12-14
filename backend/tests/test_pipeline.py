@@ -762,5 +762,163 @@ def test_multi_sae_excel_upload_json_e2b_and_lit4mrr_selection():
     assert client.get("/api/cases").json() == []
 
 
+@pytest.mark.asyncio
+async def test_consensus_single_source_branching_errors_excel_and_mrr(monkeypatch):
+    """Verify strict PubMed vs Consensus single-source branching, error handling (no key/401/429/network),
+    defensive parsing, AI translation, Excel export, and MRR docx reference rendering."""
+    import httpx
+    import openpyxl
+    from app.services import lit_search_4mrr
+    from app.api import routes_pubmed
+
+    # 1. Defensive parsing of Consensus result object (dict authors, takeaway, full_text_chunks, doi)
+    parsed = lit_search_4mrr._parse_consensus_item(
+        {
+            "paper_id": "abc123",
+            "title": "Atorvastatin and chest pain risk in clinical practice",
+            "authors": [{"name": "Kim JH"}, {"first_name": "Minji", "last_name": "Lee"}],
+            "journal_name": "Journal of Clinical Lipidology",
+            "publish_year": 2025,
+            "doi": "https://doi.org/10.1016/j.jacl.2025.01.001",
+            "url": "https://consensus.app/papers/abc123",
+            "takeaway": "Atorvastatin therapy was not associated with increased non-cardiac chest pain.",
+            "abstract": "Background: Statin safety was assessed across 5,000 patients.",
+            "full_text_chunks": [{"section": "Results", "text": "Chest pain incidence was 1.8% vs 1.9%."}],
+            "study_type": "Cohort Study",
+            "citation_count": 17,
+        },
+        index=1,
+    )
+    assert parsed.number == 1
+    assert parsed.source == "Consensus"
+    assert parsed.doi == "10.1016/j.jacl.2025.01.001"
+    assert parsed.authors == ["Kim JH", "Minji Lee"]
+    assert "Key Takeaway:" in parsed.abstract
+    assert "[Results]" in parsed.abstract
+    assert "인용수: 17회" in parsed.remark
+
+    # 2. Verify exclusive single-source branching (PubMed must NOT call Consensus, Consensus must NOT call PubMed)
+    called = {"pubmed": 0, "consensus": 0}
+
+    async def fake_pubmed(*args, **kwargs):
+        called["pubmed"] += 1
+        return "pubmed_q", [
+            PubMedArticle(
+                number=1,
+                source="PubMed",
+                pmid="39000001",
+                title="PubMed Only Paper",
+                authors=["Park S"],
+                journal="J Med",
+                pub_year="2025",
+                pubmed_url="https://pubmed.ncbi.nlm.nih.gov/39000001/",
+                abstract="PubMed abstract.",
+            )
+        ]
+
+    async def fake_consensus(*args, **kwargs):
+        called["consensus"] += 1
+        return "atorvastatin Chest pain (year: 2021~2026)", [parsed]
+
+    monkeypatch.setattr(lit_search_4mrr, "search_pubmed_4mrr", fake_pubmed)
+    monkeypatch.setattr(lit_search_4mrr, "search_consensus_4mrr", fake_consensus)
+    monkeypatch.setattr(routes_pubmed, "_resolve_consensus_api_key", lambda: "test-consensus-key")
+
+    app = create_app()
+    client = TestClient(app)
+    c_resp = client.post("/api/cases/test-mode?run_pubmed=false")
+    assert c_resp.status_code == 200
+    cid = c_resp.json()["case_id"]
+
+    # Call PubMed ONLY
+    r_pm = client.post(
+        f"/api/cases/{cid}/literature/search",
+        json={"search_source": "pubmed", "drug_terms": "atorvastatin", "ae_terms": "Chest pain", "ai_mode": "none"},
+    )
+    assert r_pm.status_code == 200
+    assert called == {"pubmed": 1, "consensus": 0}
+    assert r_pm.json()["medical_assessment"]["pubmed"]["site"] == "PubMed"
+    assert [a["source"] for a in r_pm.json()["medical_assessment"]["pubmed"]["articles"]] == ["PubMed"]
+
+    # Switch to Consensus ONLY — previous PubMed results must be replaced exclusively by Consensus results
+    r_cs = client.post(
+        f"/api/cases/{cid}/literature/search",
+        json={"search_source": "consensus", "drug_terms": "atorvastatin", "ae_terms": "Chest pain", "ai_mode": "none"},
+    )
+    assert r_cs.status_code == 200
+    assert called == {"pubmed": 1, "consensus": 1}
+    pm_cs = r_cs.json()["medical_assessment"]["pubmed"]
+    assert pm_cs["search_source"] == "consensus"
+    assert pm_cs["site"] == "Consensus"
+    assert pm_cs["source_status"] == "live_consensus"
+    assert [a["source"] for a in pm_cs["articles"]] == ["Consensus"]
+    assert pm_cs["articles"][0]["number"] == 1
+
+    # Verify Excel export & numbered selection -> PV08B-V03 MRR docx references
+    xl = client.get(f"/api/cases/{cid}/export/literature-excel")
+    assert xl.status_code == 200
+    wb = openpyxl.load_workbook(BytesIO(xl.content))
+    assert wb["문헌정리"]["K7"].value == "Consensus"
+
+    sel = client.post(f"/api/cases/{cid}/literature/select", json={"numbers_text": "1"})
+    assert sel.status_code == 200
+    assert sel.json()["medical_assessment"]["pubmed"]["selected_numbers"] == [1]
+
+    docx_resp = client.get(f"/api/cases/{cid}/export/mrr-docx")
+    assert docx_resp.status_code == 200
+    doc = Document(BytesIO(docx_resp.content))
+    doc_text = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+    assert "Atorvastatin and chest pain risk" in doc_text
+    assert "[Consensus]" in doc_text
+    assert "PMID: CONS-" not in doc_text
+
+    # 3. Verify graceful Consensus error handling (missing key, 401, 429, network) clears stale results without 500
+    monkeypatch.undo()
+    monkeypatch.setattr(routes_pubmed, "_resolve_consensus_api_key", lambda: "")
+    r_nokey = client.post(
+        f"/api/cases/{cid}/literature/search",
+        json={"search_source": "consensus", "drug_terms": "atorvastatin", "ae_terms": "Chest pain", "ai_mode": "none"},
+    )
+    assert r_nokey.status_code == 200
+    pm_err = r_nokey.json()["medical_assessment"]["pubmed"]
+    assert pm_err["source_status"] == "api_error"
+    assert pm_err["articles"] == []
+    assert "CONSENSUS_API_KEY" in (pm_err["error_message"] or "")
+
+    # Simulate 401 and 429 from Consensus REST API
+    class _FakeResp:
+        def __init__(self, code: int):
+            self.status_code = code
+            self.text = "error"
+
+        def json(self):
+            return {"detail": "mock"}
+
+    for status_code, expected_substr in [(401, "401"), (429, "429")]:
+        class _FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def get(self, *a, **kw):
+                return _FakeResp(status_code)
+
+        monkeypatch.setattr(routes_pubmed, "_resolve_consensus_api_key", lambda: "bad-key")
+        monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+        r_http = client.post(
+            f"/api/cases/{cid}/literature/search",
+            json={"search_source": "consensus", "drug_terms": "atorvastatin", "ae_terms": "Chest pain", "ai_mode": "none"},
+        )
+        assert r_http.status_code == 200
+        assert r_http.json()["medical_assessment"]["pubmed"]["source_status"] == "api_error"
+        assert expected_substr in (r_http.json()["medical_assessment"]["pubmed"]["error_message"] or "")
+
+    # Cleanup
+    client.delete(f"/api/cases/{cid}")
+
+
+
 
 

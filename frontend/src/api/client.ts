@@ -151,7 +151,8 @@ export const api = {
   async searchLiterature4MRR(
     caseId: string,
     payload: {
-      site: 'PubMed' | 'KoreaMed' | 'RISS' | '국회도서관';
+      search_source: 'pubmed' | 'consensus';
+      site?: 'PubMed' | 'Consensus' | 'KoreaMed' | 'RISS' | '국회도서관';
       drug_terms: string;
       ae_terms: string;
       date_from?: string;

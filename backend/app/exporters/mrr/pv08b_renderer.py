@@ -539,19 +539,24 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
             eval_lines.append((f"{b_idx}. {clean_b}", False))
     elif selected_arts:
         for a_idx, art in enumerate(selected_arts, start=1):
-            quote = art.highlighted_sentences[0].text if art.highlighted_sentences else art.title
-            eval_lines.append((f"{a_idx}. ({art.journal}, {art.pub_year}, PMID: {art.pmid}) {quote}", False))
+            quote = art.highlighted_sentences[0].text if art.highlighted_sentences else (art.title_ko or art.title)
+            id_label = f"PMID: {art.pmid}" if (art.source == "PubMed" or (art.pmid and art.pmid.isdigit())) else f"{art.source}: {art.pmid}"
+            eval_lines.append((f"{a_idx}. ({art.journal}, {art.pub_year}, {id_label}) {quote}", False))
     else:
-        eval_lines.append(("1. 선택된 PubMed 근거 문헌이 없습니다. HITL 화면에서 PubMed 검색을 실행하여 문헌을 채택해 주세요.", False))
+        eval_lines.append(("1. 선택된 근거 문헌이 없습니다. HITL 화면에서 문헌검색기4MRR(PubMed / Consensus)을 실행하여 문헌을 채택해 주세요.", False))
 
     eval_lines.append(("", False))
     eval_lines.append(("[References]", True))
     if selected_arts:
         for r_idx, art in enumerate(selected_arts, start=1):
             authors = ", ".join(art.authors[:3]) + (" et al." if len(art.authors) > 3 else "")
-            doi_part = f" https://doi.org/{art.doi}" if art.doi else ""
+            doi_part = f" https://doi.org/{art.doi}" if art.doi else (f" {art.pubmed_url}" if art.pubmed_url and art.source != "PubMed" else "")
+            if art.source == "PubMed" or (art.pmid and art.pmid.isdigit()):
+                id_part = f"PMID: {art.pmid}."
+            else:
+                id_part = f"[{art.source}]"
             eval_lines.append(
-                (f"{r_idx}. {art.title} {authors}. {art.journal}. {art.pub_year}. PMID: {art.pmid}.{doi_part}".strip(), False)
+                (f"{r_idx}. {art.title} {authors}. {art.journal}. {art.pub_year}. {id_part}{doi_part}".strip(), False)
             )
     else:
         eval_lines.append(("1. 채택된 참고문헌 없음", False))

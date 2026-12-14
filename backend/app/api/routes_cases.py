@@ -31,6 +31,7 @@ class ApprovalPayload(BaseModel):
 
 @router.get("/system-status")
 async def get_system_status() -> dict:
+    from app.api.routes_pubmed import _resolve_consensus_api_key
     from app.storage.ai_settings import resolve_effective_llm_config
 
     cfg = get_settings()
@@ -46,6 +47,7 @@ async def get_system_status() -> dict:
         "key_source": eff_source,
         "effective_mode": eff_provider if (has_key or eff_provider == "mock") else "mock_fallback",
         "pubmed_email_configured": bool(cfg.ncbi_email),
+        "consensus_api_key_configured": bool(_resolve_consensus_api_key()),
         "custom_mrr_template_active": bool(cfg.custom_mrr_template_path.strip()),
     }
 

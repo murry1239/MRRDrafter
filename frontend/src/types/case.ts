@@ -278,7 +278,10 @@ export interface PubMedArticle {
   selected_for_mrr: boolean;
 }
 
+export type LiteratureSearchSource = 'pubmed' | 'consensus';
+
 export interface PubMedSearchResult {
+  search_source?: LiteratureSearchSource;
   site?: string;
   drug_terms?: string[];
   ae_terms?: string[];
@@ -289,7 +292,7 @@ export interface PubMedSearchResult {
   selected_numbers?: number[];
   queries_used: string[];
   searched_at: string | null;
-  source_status: 'live_pubmed' | 'not_searched' | 'api_error';
+  source_status: 'live_pubmed' | 'live_consensus' | 'not_searched' | 'api_error';
   error_message: string | null;
   articles: PubMedArticle[];
 }
@@ -391,6 +394,7 @@ export interface SystemStatus {
   key_source?: 'ui' | 'env' | 'none';
   effective_mode: string;
   pubmed_email_configured: boolean;
+  consensus_api_key_configured?: boolean;
   custom_mrr_template_active: boolean;
 }
 
