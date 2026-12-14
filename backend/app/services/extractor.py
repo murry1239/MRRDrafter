@@ -529,104 +529,368 @@ def _postprocess_extracted_e2b(e2b: E2BR3Data) -> MedicalAssessment:
     )
 
 
+def _clean_opt(val: str | None) -> Optional[str]:
+    s = (val or "").strip()
+    if not s or s.lower() in ("not reported", "not reported (ongoing)", "n/a", "na", "none", "-", "unknown"):
+        return None
+    return s
+
+
+def _norm_en_date(val: str | None) -> Optional[str]:
+    s = _clean_opt(val)
+    if not s:
+        return None
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", s)
+    if m:
+        return f"{m.group(1)}{m.group(2).zfill(2)}{m.group(3).zfill(2)}"
+    m2 = re.match(r"^(\d{4})[-/.](\d{1,2})$", s)
+    if m2:
+        return f"{m2.group(1)}{m2.group(2).zfill(2)}"
+    m3 = re.match(r"^(\d{4})$", s)
+    if m3:
+        return m3.group(1)
+    return None
+
+
+def _parse_general_sae_pdf_local(
+    pages: list[Any],
+    filename: str,
+) -> tuple[E2BR3Data, MedicalAssessment, CaseNarratives]:
+    """100% local pure-Python parser for general/English structured SAE PDFs (Zero-AI & Zero-PII)."""
+    from app.schemas.e2b_r3 import (
+        DrugDosage,
+        DrugIndication,
+        DrugReactionAssessment,
+        MedDRACoding,
+        MedicalHistoryItem,
+        PatientInfo,
+        ReactionItem,
+        ReporterInfo,
+        SafetyReportInfo,
+        SeriousnessCriteria,
+        StudyInfo,
+        TestResultItem,
+    )
+    from app.services.excel_parser import (
+        _extract_substances_from_product,
+        _map_action_taken,
+        _map_causality,
+        _map_outcome,
+        _parse_seriousness,
+        build_deterministic_narratives,
+    )
+
+    kv: dict[str, str] = {}
+    patient_row: dict[str, str] = {}
+    mh_rows: list[dict[str, str]] = []
+    drug_rows: list[dict[str, str]] = []
+    ae_rows: list[dict[str, str]] = []
+    lab_rows: list[dict[str, str]] = []
+
+    for p in pages:
+        for tbl in p.tables:
+            if not tbl:
+                continue
+            hdr = [c.strip().lower() for c in tbl[0]]
+            # 4-col KV table: Field | Value | Field | Value
+            if len(hdr) >= 4 and hdr[0] == "field" and hdr[1] == "value":
+                for row in tbl[1:]:
+                    for i in range(0, len(row) - 1, 2):
+                        k = row[i].strip().lower()
+                        v = row[i + 1].strip() if i + 1 < len(row) else ""
+                        if k and v:
+                            kv[k] = v
+                continue
+            if any("subject id" in h for h in hdr) and any("sex" in h for h in hdr) and len(tbl) > 1:
+                patient_row = {hdr[i]: tbl[1][i].strip() for i in range(min(len(hdr), len(tbl[1])))}
+            elif any("medical history" in h for h in hdr):
+                for row in tbl[1:]:
+                    mh_rows.append({hdr[i]: row[i].strip() for i in range(min(len(hdr), len(row)))})
+            elif any("role" == h or "product" in h for h in hdr) and any("route" in h for h in hdr):
+                for row in tbl[1:]:
+                    drug_rows.append({hdr[i]: row[i].strip() for i in range(min(len(hdr), len(row)))})
+            elif any("verbatim" in h for h in hdr) and any("onset" in h for h in hdr):
+                for row in tbl[1:]:
+                    ae_rows.append({hdr[i]: row[i].strip() for i in range(min(len(hdr), len(row)))})
+            elif any("test name" in h for h in hdr):
+                for row in tbl[1:]:
+                    lab_rows.append({hdr[i]: row[i].strip() for i in range(min(len(hdr), len(row)))})
+
+    full_text = "\n".join(p.text for p in pages)
+
+    # Administrative / Study / Reporter
+    rep_name = _clean_opt(kv.get("reporter name"))
+    given_name, family_name = None, rep_name
+    if rep_name:
+        parts = rep_name.replace("Dr.", "").strip().split()
+        if len(parts) >= 2:
+            given_name, family_name = " ".join(parts[:-1]), parts[-1]
+        elif parts:
+            family_name = parts[0]
+
+    qual_raw = (kv.get("qualification") or "").lower()
+    qual = "1" if "physician" in qual_raw or "oncologist" in qual_raw or "doctor" in qual_raw else (
+        "2" if "pharmacist" in qual_raw else ("3" if qual_raw else None)
+    )
+
+    safety_report = SafetyReportInfo(
+        c_1_1_sender_case_id=_clean_opt(kv.get("sponsor case id")),
+        c_1_2_creation_date=datetime.now(timezone.utc).strftime("%Y%m%d"),
+        c_1_3_report_type="2" if "study" in (kv.get("report type") or "").lower() else "1",
+        c_1_4_first_received_date=_norm_en_date(kv.get("initial receipt date")),
+        c_1_5_most_recent_info_date=_norm_en_date(kv.get("most recent info date")),
+        report_source="solicited" if _clean_opt(kv.get("study protocol no.")) else "unsolicited",
+        investigator_awareness_date=_clean_opt(kv.get("initial receipt date")),
+        sponsor_awareness_date=_clean_opt(kv.get("initial receipt date")),
+        management_no=_clean_opt(kv.get("sponsor case id")),
+    )
+    study = StudyInfo(
+        c_5_2_study_name=_clean_opt(kv.get("study name")),
+        c_5_3_sponsor_study_number=_clean_opt(kv.get("study protocol no.")),
+        c_5_4_study_type="3",
+        institution_name_no=_clean_opt(kv.get("institution")),
+        site_id=_clean_opt(kv.get("site id")),
+        subject_id=_clean_opt(kv.get("subject id")),
+        principal_investigator=rep_name,
+    )
+    reporters = [
+        ReporterInfo(
+            id="rep-1",
+            c_2_r_1_2_given_name=given_name,
+            c_2_r_1_4_family_name=family_name,
+            c_2_r_2_1_organization=_clean_opt(kv.get("institution")),
+            c_2_r_3_country_code=_clean_opt(kv.get("country")) or "KR",
+            c_2_r_4_qualification=qual,  # type: ignore[arg-type]
+            c_2_r_5_primary_source_for_regulatory=True,
+        )
+    ]
+
+    # Patient & MH
+    subj_cell = patient_row.get("subject id / initials") or _clean_opt(kv.get("subject id"))
+    age_m = re.search(r"(\d+(?:\.\d+)?)", patient_row.get("age", ""))
+    wt_m = re.search(r"(\d+(?:\.\d+)?)", patient_row.get("weight (kg)", ""))
+    ht_m = re.search(r"(\d+(?:\.\d+)?)", patient_row.get("height (cm)", ""))
+    sex_raw = patient_row.get("sex", "").strip().lower()
+    sex_code = "1" if sex_raw in ("male", "m", "1") else ("2" if sex_raw in ("female", "f", "2") else None)
+
+    mh_items: list[MedicalHistoryItem] = []
+    for i, r in enumerate(mh_rows, start=1):
+        cond = _clean_opt(r.get("medical history condition"))
+        if not cond:
+            continue
+        mh_items.append(
+            MedicalHistoryItem(
+                id=f"mh-{i}",
+                condition_verbatim=cond,
+                condition_en=cond,
+                start_date=_norm_en_date(r.get("start date")),
+                start_date_raw=_clean_opt(r.get("start date")),
+                end_date=_norm_en_date(r.get("end date")),
+                end_date_raw=_clean_opt(r.get("end date")),
+                continuing=True if (r.get("ongoing") or "").lower().startswith("y") else (
+                    False if (r.get("ongoing") or "").lower().startswith("n") else None
+                ),
+                comment=_clean_opt(r.get("notes")),
+            )
+        )
+
+    patient = PatientInfo(
+        d_1_patient_id=subj_cell,
+        d_2_1_birth_date=_norm_en_date(patient_row.get("date of birth")),
+        d_2_1_birth_date_raw=_clean_opt(patient_row.get("date of birth")),
+        d_2_2a_age_value=float(age_m.group(1)) if age_m else None,
+        d_2_2b_age_unit="a",
+        d_3_body_weight_kg=float(wt_m.group(1)) if wt_m else None,
+        d_4_height_cm=float(ht_m.group(1)) if ht_m else None,
+        d_5_sex=sex_code,  # type: ignore[arg-type]
+        d_7_1_r_medical_history=mh_items,
+    )
+
+    # Reactions
+    inv_caus_m = re.search(r"Investigator\s+Causality\s*:\s*([^\.\n]+)", full_text, re.IGNORECASE)
+    inv_who, inv_bin = _map_causality(inv_caus_m.group(1)) if inv_caus_m else (None, None)
+    reactions: list[ReactionItem] = []
+    for i, r in enumerate(ae_rows, start=1):
+        term = _clean_opt(r.get("verbatim term"))
+        if not term:
+            continue
+        ser = _parse_seriousness(r.get("seriousness criteria", ""), "")
+        meddra = MedDRACoding(
+            coding_source="reviewer_manual",
+            verified_by_reviewer=False,
+            candidates=[
+                MedDRACandidate(
+                    llt_name=term.split("(")[0].strip(),
+                    pt_name=term.split("(")[0].strip(),
+                    confidence="high",
+                    rationale="PDF 원문 영문 이상사례명 (검토자 MedDRA 최종 확인 필요)",
+                )
+            ],
+        )
+        reactions.append(
+            ReactionItem(
+                id=f"ae-{i}",
+                e_i_1_1a_verbatim_term=term,
+                term_en=term,
+                e_i_1_1b_language="en",
+                meddra=normalize_meddra_coding(meddra),
+                e_i_3_2_seriousness=ser,
+                e_i_4_start_date=_norm_en_date(r.get("onset date")),
+                e_i_5_end_date=_norm_en_date(r.get("resolution date")),
+                e_i_7_outcome=_map_outcome(r.get("outcome", "")),  # type: ignore[arg-type]
+                e_i_8_medical_confirmation=True,
+                severity_grade=_clean_opt(r.get("severity")),
+                investigator_causality_who_umc=inv_who,
+                investigator_causality_binary=inv_bin,  # type: ignore[arg-type]
+            )
+        )
+
+    # Drugs
+    drugs: list[DrugItem] = []
+    for i, r in enumerate(drug_rows, start=1):
+        prod = _clean_opt(r.get("product / substance"))
+        if not prod:
+            continue
+        role_raw = (r.get("role") or "").lower()
+        char_code = "1" if "suspect" in role_raw else ("3" if "interact" in role_raw else "2")
+        dates_s = r.get("start - end date", "")
+        st_s, en_s = (dates_s.split(" to ", 1) + [""])[:2] if " to " in dates_s else (dates_s, "")
+        ongoing = "ongoing" in en_s.lower()
+        route = _clean_opt(r.get("route"))
+        dosage_text = _clean_opt(r.get("dose & regimen"))
+        dose_val, dose_unit = None, None
+        if dosage_text:
+            dm = re.match(r"(\d+(?:\.\d+)?)\s*([A-Za-z/%]+)", dosage_text)
+            if dm:
+                dose_val, dose_unit = dm.group(1), dm.group(2)
+        ind = _clean_opt(r.get("indication"))
+        matrix = []
+        if char_code == "1" and reactions:
+            matrix.append(
+                DrugReactionAssessment(
+                    reaction_id=reactions[0].id,
+                    reporter_causality=inv_who,
+                    company_causality_who_umc=inv_who,
+                    company_causality_binary=inv_bin,  # type: ignore[arg-type]
+                )
+            )
+        drugs.append(
+            DrugItem(
+                id=f"drug-{i}",
+                g_k_1_characterization=char_code,  # type: ignore[arg-type]
+                g_k_2_2_medicinal_product_name=prod,
+                g_k_2_3_r_substances=_extract_substances_from_product(prod),
+                g_k_4_r_dosage=[
+                    DrugDosage(
+                        dose_value=dose_val,
+                        dose_unit=dose_unit,
+                        start_date=_norm_en_date(st_s),
+                        end_date=None if ongoing else _norm_en_date(en_s),
+                        ongoing=True if ongoing else None,
+                        route=route,
+                        route_e2b_code=map_route_to_e2b_code(route),
+                        dosage_text=dosage_text,
+                    )
+                ],
+                g_k_7_r_indications=[DrugIndication(verbatim=ind, indication_en=ind)] if ind else [],
+                g_k_8_action_taken=_map_action_taken(r.get("action taken", "")),  # type: ignore[arg-type]
+                g_k_9_i_drug_reaction_matrix=matrix,
+            )
+        )
+
+    # Labs
+    labs: list[TestResultItem] = []
+    for i, r in enumerate(lab_rows, start=1):
+        tname = _clean_opt(r.get("test name"))
+        if not tname:
+            continue
+        res_s = _clean_opt(r.get("result"))
+        is_num = bool(res_s and re.fullmatch(r"[<>≤≥]?\s*-?\d+(?:\.\d+)?", res_s))
+        rng = _clean_opt(r.get("normal range"))
+        low, high = None, None
+        if rng and "-" in rng:
+            rm = re.match(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", rng)
+            if rm:
+                low, high = rm.group(1), rm.group(2)
+        labs.append(
+            TestResultItem(
+                id=f"lab-{i}",
+                f_r_1_test_date=_norm_en_date(r.get("date")),
+                f_r_2_1_test_name=tname,
+                f_r_3_2_result_value=res_s if is_num else None,
+                f_r_3_3_result_unit=_clean_opt(r.get("unit")),
+                f_r_3_4_unstructured_result=None if is_num else res_s,
+                f_r_4_normal_low=low,
+                f_r_5_normal_high=high,
+                f_r_6_comments=_clean_opt(r.get("comment")),
+            )
+        )
+
+    e2b = E2BR3Data(
+        safety_report=safety_report,
+        study=study,
+        reporters=reporters,
+        patient=patient,
+        reactions=reactions,
+        tests_and_procedures=labs,
+        drugs=drugs,
+    )
+    assessment = _postprocess_extracted_e2b(e2b)
+
+    # Extract clinical course paragraph if present
+    en_narr = ""
+    cm = re.search(r"6\.\s*Clinical Course[^\n]*\n(.*)", full_text, re.DOTALL | re.IGNORECASE)
+    if cm:
+        en_narr = re.sub(r"\s+", " ", cm.group(1)).strip()
+    narratives = build_deterministic_narratives(e2b)
+    if en_narr:
+        narratives.h_1_case_narrative_en = en_narr
+    return e2b, assessment, narratives
+
+
 async def extract_case_from_pdf(
     pdf_bytes: bytes,
     filename: str,
-    llm: BaseLLMProvider,
+    llm: BaseLLMProvider | None = None,
     *,
     is_sample_mode: bool = False,
 ) -> CaseRecord:
-    """Convert SAE PDF -> Clean Markdown -> Hybrid AI + Header-Driven E2B(R3) extraction."""
+    """100% Zero-AI & Zero-PII local PDF -> Pydantic JSON extraction (pdfplumber + Pydantic).
+
+    Notice: `llm` parameter is accepted for backward-compatible signatures only and is NEVER invoked,
+    ensuring zero patient PII ever leaves the local machine during PDF parsing.
+    """
+    _ = llm  # Strictly unused: 100% Zero-AI & Zero-PII local parsing
     pages, deleted_rows, markdown_text = parse_sae_pdf_detailed(pdf_bytes)
+    if not pages:
+        raise ValueError("PDF에서 텍스트 또는 표를 읽을 수 없습니다.")
+
     is_cdms = is_cdms_9block_saer(pages)
-    det_e2b: E2BR3Data | None = None
-    det_assessment: MedicalAssessment | None = None
-    det_narratives: CaseNarratives | None = None
     if is_cdms:
-        det_e2b, det_assessment, det_narratives = parse_cdms_9block_saer(pages, filename=filename)
-
-    llm_notes: list[dict[str, Any]] = []
-    used_ai_primary = False
-
-    if llm.provider_name != "mock":
-        try:
-            core_md, concom_chunks = _split_concomitant_markdown(markdown_text)
-            raw_result = await llm.generate_json(
-                EXTRACTION_SYSTEM_PROMPT,
-                _build_extraction_user_prompt(core_md, filename, skip_large_concom=bool(concom_chunks)),
-                task_name="extract_case",
-                context={"pdf_text": core_md, "filename": filename},
-            )
-            e2b = E2BR3Data.model_validate(raw_result.get("e2b") or {})
-            narratives = CaseNarratives.model_validate(raw_result.get("narratives") or {})
-            llm_notes = raw_result.get("unclear_or_missing_notes") or []
-
-            # Stage 2: Extract large concomitant-drug tables in 25-row chunks without truncation
-            if concom_chunks:
-                # Prefer deterministic header-parsed concomitant drugs if clean; otherwise chunk via LLM
-                det_concom = [d for d in (det_e2b.drugs if det_e2b else []) if d.g_k_1_characterization == "2"]
-                if det_concom:
-                    non_concom = [d for d in e2b.drugs if d.g_k_1_characterization != "2"]
-                    e2b.drugs = non_concom + det_concom
-                else:
-                    chunk_drugs = await _extract_concomitant_chunks_via_llm(
-                        concom_chunks, llm, start_index=len(e2b.drugs) + 1
-                    )
-                    non_concom = [d for d in e2b.drugs if d.g_k_1_characterization != "2"]
-                    e2b.drugs = non_concom + chunk_drugs
-                for idx, d in enumerate(e2b.drugs, start=1):
-                    d.id = f"drug-{idx}"
-
-            if det_e2b is not None:
-                _merge_header_parsed_safety_net(e2b, det_e2b)
-
-            medical_assessment = _postprocess_extracted_e2b(e2b)
-            used_ai_primary = True
-        except Exception as exc:
-            llm_notes.append(
-                {
-                    "path": "llm.extraction",
-                    "label": "AI 추출 폴백 알림",
-                    "reason": "verification_required",
-                    "message": f"AI({llm.provider_name}) 호출 중 오류가 발생하여 헤더 기반 로컬 파서로 폴백했습니다: {exc}",
-                }
-            )
-
-    if not used_ai_primary:
-        if det_e2b is not None and det_assessment is not None and det_narratives is not None:
-            e2b, medical_assessment, narratives = det_e2b, det_assessment, det_narratives
-            if e2b.reactions and e2b.reactions[0].term_en:
-                ae_en = e2b.reactions[0].term_en
-                e2b.reactions[0].meddra.candidates = [
-                    MedDRACandidate(
-                        llt_name=ae_en,
-                        llt_code=None,
-                        pt_name=ae_en,
-                        pt_code=None,
-                        soc_name="General disorders and administration site conditions"
-                        if ae_en.lower() == "chest pain"
-                        else None,
-                        confidence="high",
-                        rationale=f"CDMS 원문 영문 표기([[{ae_en}]])와 직접 일치하는 후보 용어 (검토자 최종 확인 필요)",
-                    )
-                ]
-        else:
-            raw_result = await llm.generate_json(
-                EXTRACTION_SYSTEM_PROMPT,
-                _build_extraction_user_prompt(markdown_text, filename),
-                task_name="extract_case",
-                context={"pdf_text": markdown_text, "filename": filename},
-            )
-            e2b = E2BR3Data.model_validate(raw_result.get("e2b") or {})
-            narratives = CaseNarratives.model_validate(raw_result.get("narratives") or {})
-            llm_notes.extend(raw_result.get("unclear_or_missing_notes") or [])
-            medical_assessment = _postprocess_extracted_e2b(e2b)
+        e2b, medical_assessment, narratives = parse_cdms_9block_saer(pages, filename=filename)
+        if e2b.reactions and e2b.reactions[0].term_en:
+            ae_en = e2b.reactions[0].term_en
+            e2b.reactions[0].meddra.candidates = [
+                MedDRACandidate(
+                    llt_name=ae_en,
+                    llt_code=None,
+                    pt_name=ae_en,
+                    pt_code=None,
+                    soc_name="General disorders and administration site conditions"
+                    if ae_en.lower() == "chest pain"
+                    else None,
+                    confidence="high",
+                    rationale=f"CDMS 원문 영문 표기([[{ae_en}]])와 직접 일치하는 후보 용어 (검토자 최종 확인 필요)",
+                )
+            ]
+    else:
+        e2b, medical_assessment, narratives = _parse_general_sae_pdf_local(pages, filename)
 
     for rx in e2b.reactions:
         rx.meddra = normalize_meddra_coding(rx.meddra)
 
     validity = evaluate_icsr_validity(e2b)
-    flags = build_field_flags(e2b, validity, llm_notes)
+    flags = build_field_flags(e2b, validity, [])
 
     case_id = f"MRR-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid4().hex[:6].upper()}"
     return CaseRecord(
@@ -634,11 +898,12 @@ async def extract_case_from_pdf(
         status="extracted",
         source_document=SourceDocumentMeta(
             filename=filename,
+            source_format="pdf",
             is_sample_mode=is_sample_mode,
             page_count=len(pages),
             extracted_at=datetime.now(timezone.utc).isoformat(),
-            llm_provider_used=llm.provider_name if used_ai_primary else f"{llm.provider_name} (local-header-parser)",
-            llm_model_used=llm.model_name,
+            llm_provider_used="local_zero_ai",
+            llm_model_used="python-pdfplumber-pydantic",
             markdown_text=markdown_text,
             raw_pages=pages,
             deleted_rows=deleted_rows,

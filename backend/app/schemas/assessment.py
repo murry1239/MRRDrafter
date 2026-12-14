@@ -31,25 +31,43 @@ class HighlightedSentence(BaseModel):
 
 
 class PubMedArticle(BaseModel):
-    """A genuine PubMed article retrieved via NCBI E-utilities API."""
+    """A genuine literature article retrieved via 문헌검색기4MRR (PubMed, KoreaMed, RISS, 국회도서관)."""
 
+    number: Optional[int] = None
+    source: str = "PubMed"
     pmid: str
     title: str
+    title_ko: Optional[str] = None
     authors: list[str] = Field(default_factory=list)
     journal: str = ""
     pub_year: str = ""
+    pub_month: Optional[int] = None
+    bib: str = ""
+    citation: Optional[str] = None
     doi: Optional[str] = None
     pubmed_url: str = ""
     abstract: str = ""
+    abstract_ko: Optional[str] = None
+    study_type: Optional[str] = None
+    keywords: str = ""
+    remark: str = ""
     relevance_aspects: list[AssessmentAspect] = Field(default_factory=list)
     relevance_summary: Optional[str] = None
     highlighted_sentences: list[HighlightedSentence] = Field(default_factory=list)
-    selected_for_mrr: bool = True
+    selected_for_mrr: bool = False
 
 
 class PubMedSearchResult(BaseModel):
-    """PubMed literature screening session state."""
+    """Literature search session state for 문헌검색기4MRR."""
 
+    site: str = "PubMed"
+    drug_terms: list[str] = Field(default_factory=list)
+    ae_terms: list[str] = Field(default_factory=list)
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    ai_mode: Optional[str] = None
+    ai_model_used: Optional[str] = None
+    selected_numbers: list[int] = Field(default_factory=list)
     queries_used: list[str] = Field(default_factory=list)
     searched_at: Optional[str] = None
     source_status: Literal["live_pubmed", "not_searched", "api_error"] = "not_searched"

@@ -93,7 +93,7 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
-  async uploadPdf(file: File, runPubmed = true): Promise<CaseRecord> {
+  async uploadPdf(file: File, runPubmed = false): Promise<CaseRecord> {
     const form = new FormData();
     form.append('file', file);
     const resp = await fetch(`${API_BASE}/api/cases/upload?run_pubmed=${runPubmed}`, {
@@ -103,7 +103,17 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
-  async runTestMode(runPubmed = true): Promise<CaseRecord> {
+  async uploadExcel(file: File): Promise<CaseRecord[]> {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/cases/upload-excel`, {
+      method: 'POST',
+      body: form,
+    });
+    return handleResponse<CaseRecord[]>(resp);
+  },
+
+  async runTestMode(runPubmed = false): Promise<CaseRecord> {
     const resp = await fetch(`${API_BASE}/api/cases/test-mode?run_pubmed=${runPubmed}`, {
       method: 'POST',
     });
@@ -115,6 +125,44 @@ export const api = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(caseRecord),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async getDefaultLiteratureKeywords(caseId: string): Promise<{ drug_terms: string[]; ae_terms: string[] }> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature/default-keywords`);
+    return handleResponse<{ drug_terms: string[]; ae_terms: string[] }>(resp);
+  },
+
+  async searchLiterature4MRR(
+    caseId: string,
+    payload: {
+      site: 'PubMed' | 'KoreaMed' | 'RISS' | '국회도서관';
+      drug_terms: string;
+      ae_terms: string;
+      date_from?: string;
+      date_to?: string;
+      free_full_text?: boolean;
+      max_results?: number;
+      ai_mode?: 'translate' | 'summary' | 'none';
+    },
+  ): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async selectLiteratureNumbers(
+    caseId: string,
+    payload: { numbers_text?: string; selected_numbers?: number[] },
+  ): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
     return handleResponse<CaseRecord>(resp);
   },
@@ -156,8 +204,24 @@ export const api = {
     return handleResponse<ExportValidationResult>(resp);
   },
 
+  async fetchE2BXmlText(caseId: string): Promise<string> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/e2b-xml`);
+    if (!resp.ok) {
+      throw new Error(`XML 조회 실패 (HTTP ${resp.status})`);
+    }
+    return resp.text();
+  },
+
   samplePdfUrl(): string {
     return `${API_BASE}/api/cases/sample-pdf`;
+  },
+
+  caseJsonUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/json`;
+  },
+
+  literatureExcelUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/export/literature-excel`;
   },
 
   mrrDocxUrl(caseId: string): string {

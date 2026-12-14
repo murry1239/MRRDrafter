@@ -618,4 +618,145 @@ async def test_pubmed_screening_llm_resilience_and_bad_pdf_json_error():
     assert "detail" in bad_resp.json()
 
 
+@pytest.mark.asyncio
+async def test_zero_ai_zero_pii_pdf_parsing_never_calls_llm():
+    """Verify PDF parsing (both CDMS Korean and English demo) is 100% Zero-AI & Zero-PII."""
+
+    class ForbiddenLLM(BaseLLMProvider):
+        provider_name = "forbidden"
+        model_name = "must-not-be-called"
+
+        async def generate_json(self, *args, **kwargs):
+            raise AssertionError("LLM must NEVER be invoked during PDF parsing!")
+
+    pdf_bytes = generate_sample_sae_pdf()
+    case = await extract_case_from_pdf(pdf_bytes, SAMPLE_PDF_FILENAME, ForbiddenLLM(), is_sample_mode=True)
+    assert case.source_document.llm_provider_used == "local_zero_ai"
+    assert case.source_document.llm_model_used == "python-pdfplumber-pydantic"
+    assert case.icsr_validity.is_valid_icsr is True
+    assert case.e2b.study.c_5_3_sponsor_study_number == "PMS-ONCO-2025-KR01"
+    assert validate_case_for_e2b_r3(case).is_valid_for_e2b is True
+
+
+def test_multi_sae_excel_upload_json_e2b_and_lit4mrr_selection():
+    """Test multi-SAE CDMS Excel upload -> local JSON -> E2B XML -> 문헌검색기4MRR Excel & number selection."""
+    import openpyxl
+    from app.services.lit_search_4mrr import (
+        build_koreamed_query,
+        build_pubmed_query,
+        build_riss_query,
+        parse_selection_numbers,
+    )
+    from datetime import date
+
+    # 1. Verify 문헌검색기4MRR query builders ([의심약물명 + 이상사례명])
+    assert "((lasmiditan) OR (Reyvow)) AND (Vasovagal syncope)" in build_pubmed_query(
+        ["lasmiditan", "Reyvow"], ["Vasovagal syncope"], date(2021, 1, 1), date(2026, 12, 14), True
+    )
+    assert '(atorvastatin[ALL]) AND "chest pain"[ALL] AND 2021:2026[DPY]' == build_koreamed_query(
+        ["atorvastatin"], ["chest pain"], 2021, 2026
+    ).replace("atorvastatin[ALL]", "(atorvastatin[ALL])") or build_koreamed_query(
+        ["atorvastatin"], ["chest pain"], 2021, 2026
+    ) == 'atorvastatin[ALL] AND "chest pain"[ALL] AND 2021:2026[DPY]'
+    assert "([전체] 나사라바트) AND ([전체] 실신)" in build_riss_query(["나사라바트"], ["실신"], 2021, 2026)
+    assert parse_selection_numbers("1, 3, 5-7, 99", 10) == [1, 3, 5, 6, 7]
+
+    # 2. Build a 2-case multi-sheet CDMS Excel workbook matching uploaded dataset format
+    wb = openpyxl.Workbook()
+    ws_pi = wb.active
+    ws_pi.title = "SAE_PI"
+    ws_pi.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAEPROT", "SAEIPO", "SAEIPNM"])
+    ws_pi.append(["SAAAAA", "9001", "1", "1", "ID-NSR-P401", "일동나사라정(나사라바트)", "AAA대학교병원/01"])
+    ws_pi.append(["SBBBBB", "9001", "1", "1", "ID-NSR-P401", "일동나사라정(나사라바트)", "AAA대학교병원/01"])
+
+    ws_ri = wb.create_sheet("SAE_RI")
+    ws_ri.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAERET", "SAERPN", "SAERSC", "SAERSAN"])
+    ws_ri.append(["SAAAAA", "9001", "1", "1", "1", "ID-NSR-P401", "SAAAAA", "ID-NSR-P401_SAAAAA_01_01"])
+    ws_ri.append(["SBBBBB", "9001", "1", "1", "1", "ID-NSR-P401", "SBBBBB", "ID-NSR-P401_SBBBBB_01_01"])
+
+    ws_si = wb.create_sheet("SAE_SI")
+    ws_si.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAESUBJ", "SAEINIT", "SAESEX", "SAEBIR", "SAEAGE"])
+    ws_si.append(["SAAAAA", "9001", "1", "1", "SAAAAA", "NMJ", "2", "1994-01-17", "29"])
+    ws_si.append(["SBBBBB", "9001", "1", "1", "SBBBBB", "LHT", "1", "1972-05-05", "52"])
+
+    ws_ae = wb.create_sheet("SAE_AE")
+    ws_ae.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAEADT", "SAETYPE", "SAEAETERM", "SAEAESTDT", "SAEAEENDT", "SAEAESR", "SAEAEREL", "SAEAECOU", "SAEAEOUT", "SAEAEDEAT"])
+    ws_ae.append(["SAAAAA", "9001", "1", "1", "2024-02-23", "1", "Vasovagal syncope", "2023-07-27", "2023-07-28", "Required inpatient hospitalization or prolongation of existing hospitalization", "Unlikely", "Dose not changed", "Recovered", "2"])
+    ws_ae.append(["SBBBBB", "9001", "1", "1", "2026-02-03", "1", "Subdural haemorrhage", "2024-10-22", "2025-01-UK", "Required inpatient hospitalization or prolongation of existing hospitalization", "Unlikely", "Dose not changed", "Recovered", "2"])
+
+    ws_ip = wb.create_sheet("SAE_IP")
+    ws_ip.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAEIP", "SAEIPSTDT", "SAEIPENDT", "SAEIPUNIT", "SAEIPDOSE", "SAEIPROU"])
+    ws_ip.append(["SAAAAA", "9001", "1", "1", "일동나사라정(나사라바트)", "2023-05-20", "2023-05-20", "mg", "50", "PO"])
+    ws_ip.append(["SBBBBB", "9001", "1", "1", "일동나사라정(나사라바트)", "2024-10-20", "2024-10-20", "mg", "50", "PO"])
+
+    ws_gv = wb.create_sheet("SAE_GV")
+    ws_gv.append(["SUBJID", "VISIT", "RPTNO", "FUNO", "SAESGNM", "SAESGDT", "SAESGTE", "SAESGEM"])
+    ws_gv.append(["SAAAAA", "9001", "1", "1", "AAA", "2024-02-27", "010-7000-6000", "AAA@aaa.kr"])
+    ws_gv.append(["SBBBBB", "9001", "1", "1", "AAA", "2026-02-11", "010-7000-6000", "AAA@aaa.kr"])
+
+    buf = BytesIO()
+    wb.save(buf)
+
+    app = create_app()
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/cases/upload-excel",
+        files={"file": ("multi_sae.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert resp.status_code == 200
+    cases = resp.json()
+    assert len(cases) == 2
+    assert all(c["source_document"]["llm_provider_used"] == "local_zero_ai" for c in cases)
+    assert all(c["icsr_validity"]["is_valid_icsr"] is True for c in cases)
+    assert cases[1]["e2b"]["reactions"][0]["e_i_5_end_date"] == "202501"
+
+    cid = cases[0]["case_id"]
+    # Export local JSON & E2B XML
+    j_resp = client.get(f"/api/cases/{cid}/export/json")
+    assert j_resp.status_code == 200
+    assert j_resp.json()["e2b"]["study"]["c_5_3_sponsor_study_number"] == "ID-NSR-P401"
+
+    x_resp = client.get(f"/api/cases/{cid}/export/e2b-xml")
+    assert x_resp.status_code == 200
+    assert x_resp.headers.get("X-E2B-Valid") == "true"
+
+    # Inject 3 numbered literature results, export Excel, then select "1, 3"
+    case_obj = cases[0]
+    case_obj["medical_assessment"]["pubmed"] = {
+        "site": "PubMed",
+        "drug_terms": ["lasmiditan"],
+        "ae_terms": ["Vasovagal syncope"],
+        "date_from": "2021-01-01",
+        "date_to": "2026-12-14",
+        "queries_used": ['(lasmiditan) AND (Vasovagal syncope)'],
+        "source_status": "live_pubmed",
+        "articles": [
+            {"number": 1, "source": "PubMed", "pmid": "11111111", "title": "Paper One", "title_ko": "논문 1", "authors": ["Kim A"], "journal": "J Neurol", "pub_year": "2025", "citation": "Kim A. J Neurol. 2025.", "pubmed_url": "https://pubmed.ncbi.nlm.nih.gov/11111111/", "abstract": "Abstract 1", "abstract_ko": "초록 1", "selected_for_mrr": False},
+            {"number": 2, "source": "PubMed", "pmid": "22222222", "title": "Paper Two", "title_ko": "논문 2", "authors": ["Lee B"], "journal": "J Neurol", "pub_year": "2024", "citation": "Lee B. J Neurol. 2024.", "pubmed_url": "https://pubmed.ncbi.nlm.nih.gov/22222222/", "abstract": "Abstract 2", "abstract_ko": "초록 2", "selected_for_mrr": False},
+            {"number": 3, "source": "PubMed", "pmid": "33333333", "title": "Paper Three", "title_ko": "논문 3", "authors": ["Park C"], "journal": "J Neurol", "pub_year": "2023", "citation": "Park C. J Neurol. 2023.", "pubmed_url": "https://pubmed.ncbi.nlm.nih.gov/33333333/", "abstract": "Abstract 3", "abstract_ko": "초록 3", "selected_for_mrr": False},
+        ],
+    }
+    assert client.put(f"/api/cases/{cid}", json=case_obj).status_code == 200
+
+    xl_resp = client.get(f"/api/cases/{cid}/export/literature-excel")
+    assert xl_resp.status_code == 200
+    xl_wb = openpyxl.load_workbook(BytesIO(xl_resp.content))
+    assert xl_wb.sheetnames == ["문헌정리", "원문 초록"]
+    assert xl_wb["문헌정리"]["A7"].value == 1
+    assert xl_wb["문헌정리"]["D7"].value == "Paper One"
+
+    sel_resp = client.post(f"/api/cases/{cid}/literature/select", json={"numbers_text": "1, 3"})
+    assert sel_resp.status_code == 200
+    sel_data = sel_resp.json()
+    assert sel_data["medical_assessment"]["pubmed"]["selected_numbers"] == [1, 3]
+    selected_pmids = [a["pmid"] for a in sel_data["medical_assessment"]["pubmed"]["articles"] if a["selected_for_mrr"]]
+    assert selected_pmids == ["11111111", "33333333"]
+
+    # Cleanup
+    for c in cases:
+        client.delete(f"/api/cases/{c['case_id']}")
+
+
+
 

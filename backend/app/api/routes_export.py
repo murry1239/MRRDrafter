@@ -11,6 +11,7 @@ from app.exporters.e2b_xml.builder import build_e2b_r3_xml
 from app.exporters.e2b_xml.validator import validate_case_for_e2b_r3
 from app.exporters.mrr.pv08b_renderer import build_mrr_filename, render_pv08b_mrr_docx
 from app.schemas.case import ExportValidationResult
+from app.services.lit_search_4mrr import build_literature_excel_bytes
 from app.storage.repository import CaseRepository
 
 
@@ -19,7 +20,7 @@ repo = CaseRepository()
 
 
 def _content_disposition(filename: str) -> str:
-    ascii_fallback = filename.encode("ascii", "ignore").decode("ascii").strip() or "MRR_Draft.docx"
+    ascii_fallback = filename.encode("ascii", "ignore").decode("ascii").strip() or "MRRDrafter_Export"
     utf8_encoded = quote(filename)
     return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
 
@@ -30,6 +31,41 @@ async def validate_e2b(case_id: str) -> ExportValidationResult:
     if not case:
         raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
     return validate_case_for_e2b_r3(case)
+
+
+@router.get("/{case_id}/export/json")
+async def export_case_json(case_id: str) -> Response:
+    """Download the 100% locally parsed Pydantic Case/E2B JSON."""
+    case = repo.get(case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+
+    payload = case.model_dump(exclude={"source_document": {"raw_pages", "markdown_text"}})
+    import json
+
+    json_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    protocol = case.e2b.study.c_5_3_sponsor_study_number or case.case_id
+    filename = f"SAE_JSON_{protocol}_{case.case_id}.json"
+    return Response(
+        content=json_bytes,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(filename)},
+    )
+
+
+@router.get("/{case_id}/export/literature-excel")
+async def export_literature_excel(case_id: str) -> Response:
+    """Download 문헌검색기4MRR search results as LTR-ID 2-sheet Excel (.xlsx) with 번호 1..N."""
+    case = repo.get(case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+
+    xlsx_bytes, filename = build_literature_excel_bytes(case)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": _content_disposition(filename)},
+    )
 
 
 @router.get("/{case_id}/export/mrr-docx")

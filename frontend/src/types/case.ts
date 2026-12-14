@@ -14,6 +14,8 @@ export interface ExtractedPage {
 
 export interface SourceDocumentMeta {
   filename: string;
+  source_format?: 'pdf' | 'excel';
+  batch_label?: string | null;
   is_sample_mode: boolean;
   page_count: number;
   extracted_at: string;
@@ -252,14 +254,24 @@ export interface HighlightedSentence {
 }
 
 export interface PubMedArticle {
+  number?: number | null;
+  source?: string;
   pmid: string;
   title: string;
+  title_ko?: string | null;
   authors: string[];
   journal: string;
   pub_year: string;
+  pub_month?: number | null;
+  bib?: string;
+  citation?: string | null;
   doi: string | null;
   pubmed_url: string;
   abstract: string;
+  abstract_ko?: string | null;
+  study_type?: string | null;
+  keywords?: string;
+  remark?: string;
   relevance_aspects: AssessmentAspect[];
   relevance_summary: string | null;
   highlighted_sentences: HighlightedSentence[];
@@ -267,6 +279,14 @@ export interface PubMedArticle {
 }
 
 export interface PubMedSearchResult {
+  site?: string;
+  drug_terms?: string[];
+  ae_terms?: string[];
+  date_from?: string | null;
+  date_to?: string | null;
+  ai_mode?: string | null;
+  ai_model_used?: string | null;
+  selected_numbers?: number[];
   queries_used: string[];
   searched_at: string | null;
   source_status: 'live_pubmed' | 'not_searched' | 'api_error';

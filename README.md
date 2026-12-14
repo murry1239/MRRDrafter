@@ -1,24 +1,27 @@
-# MRRDrafter 0.1
+# MRRDrafter 0.2
 
-CDMS에서 추출한 **SAE Report (PDF)**를 입력받아 **ICH E2B(R3) 구조화 추출**, **실제 PubMed(NCBI E-utilities) 문헌 스크리닝**, **Human-in-the-Loop(HITL) 의학 검토 및 수정**을 거쳐 아래 두 가지 결과물을 생성하는 약물감시(PV) 웹 애플리케이션입니다.
+CDMS에서 추출한 **SAE Report PDF (기본)** 또는 **다건 SAE Excel 데이터셋(`.xlsx`)**을 입력받아 **100% 로컬 Zero-AI & Zero-PII 파싱(pdfplumber / openpyxl + Pydantic)**으로 JSON 및 **ICH E2B(R3) XML**을 작성하고, **문헌검색기4MRR (`LTR-ID` `문헌검색기4MRR` 브랜치 연계 · 유일한 AI 사용 구간)**으로 문헌 검색·엑셀 검토·번호 선택 후 사용자가 직접 인과성·예측성을 판단하여 **MRR 초안(`.docx`, 양식 `PV08B-V03`)**과 **E2B(R3) XML**을 **단일 화면(1~6단계)**에서 완성하는 약물감시(PV) 웹 애플리케이션입니다.
 
 1. **Medical Review Report (MRR) 초안 (`.docx`, 양식 `PV08B-V03`)** — 제공된 `PV08B-V03` 원본 Word 양식을 베이스 템플릿으로 사용하여 머리글·바닥글·로고·레거시 체크박스 서식을 그대로 유지하며 데이터를 채웁니다.
 2. **SafetyDB 입력용 ICH E2B(R3) XML (`.xml`)** — HL7 v3 ICSR (`MCCI_IN200100UV01` / `PORR_IN049016UV`) 표준 구조 및 필수 태그/날짜 형식 사전 검증기 포함.
+3. **문헌검색기4MRR 검색 결과 Excel (`.xlsx`)** — `LTR-ID`(`문헌검색기4MRR` 브랜치)와 동일한 `문헌정리` + `원문 초록` 2시트 형식(번호 `1..N`), 검토 후 선택 번호 입력으로 MRR 근거 문헌 반영.
 
 ---
 
-## 주요 기능 (2차 명세 반영)
+## 주요 기능 (v0.2 단일 화면 1~6단계 통합)
 
-- **CDMS 9블록 SAER PDF 파싱 & 예외 처리**:
-  - `A. 연구 정보` ~ `H. 병용약물 정보` + `연구책임자 서명` 구조 정밀 파싱 및 동적 `과제번호(Protocol No.)` 추출
-  - **취소선/연분홍 음영(삭제 처리된 행) 자동 제외** 및 HITL 참고용 감사 로그 표시
-  - 공백 행 자동 스킵, `◉`/`☑` vs `○`/`☐` 판독, `국문[[English]]` 이중 대괄호 분리, 병용약물 투여목적 접두어(`병력(4^...`) 정제
-  - 부분 날짜(`1950-05-UK`, `2013-UK-UK`) 원문 보존(MRR) 및 표준 부분날짜(`195005`, `2013`) 변환(E2B XML)
-- **유효 ICSR 4요소 자동 점검**: 환자, 의심약물, 이상사례, 보고자 충족 여부 및 누락/확인 필요 항목 자동 표시
-- **검토자 주도 MedDRA 코딩 (v0.1)**: 로컬 사전 미연동 상태에서 LLM 추천 후보를 참고용으로 제공하고 검토자가 직접 LLT/PT 확정
-- **PubMed 근거 문헌 스크리닝 (Anti-Hallucination Guard)**: 실제 NCBI E-utilities(`esearch` + `efetch`) 조회 문헌과 초록 원문 일치 문장만 채택
-- **의학적 평가 3요소 + PV08B-V03 Section B**: 중대성, 인과관계(**WHO-UMC 6단계** + **Related/Not Related**), 예측성(`IB` / `Product Information` / `Other`), 보고 기한(`MFDS` / 15일 자동 계산), 독립 편집 가능한 `Section B. Medical Review`
-- **LLM 추상화**: 기본값 **Google Gemini 무료 티어(`gemini-2.5-flash`)** 사용. API 키 미설정 시 Mock 폴백으로 테스트 모드 실행 가능
+- **Step 1 · PDF 기본 + 다건 SAE Excel 업로드**:
+  - 모든 과제에서 제공되는 **PDF 분석이 기본**이며, CDMS 다건 SAE 데이터셋 Excel(`SAE_PI`/`SAE_RI`/`SAE_SI`/`SAE_AE`/`SAE_IP`/`SAE_CM`/`SAE_LB`/`SAE_MH`/`SAE_NC`/`SAE_GV`) 일괄 파싱 및 케이스 즉시 전환 지원
+- **Step 2~3 · 100% Zero-AI & Zero-PII 로컬 파싱 → Pydantic JSON**:
+  - 순수 Python(`pdfplumber` + `PyMuPDF` 취소선/삭제행 제외 + `openpyxl` + `Pydantic`)만으로 외부 AI 전송 없이 100% 로컬 JSON 변환 및 다운로드 지원
+  - 부분 날짜(`1950-05-UK`, `2025-01-UK`, `UKUK-UK-UK`) 원문 보존 및 E2B 표준 부분날짜 변환, 유효 ICSR 4요소 자동 점검
+- **Step 4 · JSON → ICH E2B(R3) XML 검증 및 작성**:
+  - 로컬 파싱 JSON으로부터 즉시 E2B(R3) XML 사전 검증, 미리보기, 다운로드
+- **Step 5 · 문헌검색기4MRR (유일한 AI 사용 구간) · Excel 출력 · 번호 선택**:
+  - `[의심약물명(또는 성분명) + 이상사례명]` 조합 검색 (PubMed · KoreaMed · RISS, 단독 앱은 국회도서관 포함)
+  - AI는 공개 논문 제목/초록 한글 번역·요약에만 사용(환자 PII 미전송), Excel(`.xlsx`) 다운로드 후 채택할 문헌 번호(`1, 3, 5-7`) 입력
+- **Step 6 · 사용자 주도 인과성·예측성 평가 및 최종 출력**:
+  - Step 1~5 작업물과 선택 문헌을 보며 사용자가 직접 WHO-UMC / Related·Not Related 인과성, Expectedness, Section B Medical Review 작성 후 최종 XML / MRR `.docx` 출력
 
 ---
 

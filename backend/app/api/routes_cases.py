@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.schemas.case import CaseRecord
+from app.services.excel_parser import build_deterministic_narratives, extract_cases_from_excel
 from app.services.extractor import extract_case_from_pdf, refresh_case_checks
 from app.services.literature_screener import run_pubmed_screening
 from app.services.llm.factory import get_llm_provider
@@ -36,7 +37,9 @@ async def get_system_status() -> dict:
     eff_provider, eff_model, eff_key, eff_source = resolve_effective_llm_config(cfg)
     has_key = bool(eff_key)
     return {
-        "app": "MRRDrafter_0.1",
+        "app": "MRRDrafter_0.2",
+        "parsing_mode": "zero_ai_zero_pii_local",
+        "ai_scope": "literature_search_4mrr_only",
         "configured_llm_provider": eff_provider,
         "configured_llm_model": eff_model,
         "has_active_api_key": has_key,
@@ -80,53 +83,83 @@ async def download_sample_sae_pdf() -> Response:
 @router.post("/upload", response_model=CaseRecord)
 async def upload_sae_pdf(
     file: UploadFile = File(...),
-    run_pubmed: bool = Query(default=True, description="Automatically run PubMed screening after extraction"),
-    use_mock_llm: bool = Query(default=False, description="Force deterministic mock LLM"),
+    run_pubmed: bool = Query(default=False, description="Optionally run PubMed screening after local extraction"),
+    use_mock_llm: bool = Query(default=False, description="Force deterministic mock LLM for optional PubMed"),
 ) -> CaseRecord:
+    """Upload a single SAE Report PDF -> 100% Zero-AI & Zero-PII local Python (pdfplumber + Pydantic) JSON parsing."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="PDF 파일(.pdf)만 업로드할 수 있습니다.")
+        raise HTTPException(status_code=400, detail="PDF 파일(.pdf)만 업로드할 수 있습니다. (Excel 파일은 엑셀 업로드를 사용해 주세요.)")
 
     pdf_bytes = await file.read()
     if not pdf_bytes:
         raise HTTPException(status_code=400, detail="업로드된 PDF 파일이 비어 있습니다.")
 
-    llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
     try:
-        case = await extract_case_from_pdf(pdf_bytes, file.filename, llm, is_sample_mode=False)
+        case = await extract_case_from_pdf(pdf_bytes, file.filename, llm=None, is_sample_mode=False)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(
             status_code=422,
-            detail=f"PDF 파싱/추출 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
+            detail=f"로컬 PDF 파싱 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
         ) from exc
 
     repo.save_upload(case.case_id, file.filename, pdf_bytes)
 
     if run_pubmed:
+        llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
         try:
             case.medical_assessment = await run_pubmed_screening(case, llm)
             case.status = "screened"
         except Exception as exc:
             case.medical_assessment.pubmed.source_status = "api_error"
-            case.medical_assessment.pubmed.error_message = f"PubMed 스크리닝 중 오류 발생: {exc}"
+            case.medical_assessment.pubmed.error_message = f"문헌 스크리닝 중 오류 발생: {exc}"
 
     repo.save(case)
     return case
 
 
+@router.post("/upload-excel", response_model=list[CaseRecord])
+async def upload_sae_excel(
+    file: UploadFile = File(...),
+) -> list[CaseRecord]:
+    """Upload a multi-SAE CDMS Excel workbook (.xlsx) -> 100% Zero-AI & Zero-PII local openpyxl + Pydantic parsing."""
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Excel 파일(.xlsx)만 업로드할 수 있습니다.")
+
+    excel_bytes = await file.read()
+    if not excel_bytes:
+        raise HTTPException(status_code=400, detail="업로드된 Excel 파일이 비어 있습니다.")
+
+    try:
+        cases = extract_cases_from_excel(excel_bytes, file.filename)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"로컬 Excel 파싱 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
+        ) from exc
+
+    for c in cases:
+        repo.save(c)
+    if cases:
+        repo.save_upload(cases[0].case_id, file.filename, excel_bytes)
+    return cases
+
+
 @router.post("/test-mode", response_model=CaseRecord)
 async def run_test_mode_sample(
-    run_pubmed: bool = Query(default=True, description="Run real NCBI PubMed screening on the sample case"),
-    use_mock_llm: bool = Query(default=False, description="Force mock LLM even if API key exists"),
+    run_pubmed: bool = Query(default=False, description="Optionally run PubMed screening on the sample case"),
+    use_mock_llm: bool = Query(default=False, description="Force mock LLM for optional PubMed"),
 ) -> CaseRecord:
-    """Load sample CDMS SAE Report PDF (templates/sae_samples/) and execute the full pipeline."""
+    """Load sample CDMS SAE Report PDF (templates/sae_samples/) and execute 100% Zero-AI local parsing."""
     filename, pdf_bytes = _load_test_mode_pdf()
-    llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
-    case = await extract_case_from_pdf(pdf_bytes, filename, llm, is_sample_mode=True)
+    case = await extract_case_from_pdf(pdf_bytes, filename, llm=None, is_sample_mode=True)
     repo.save_upload(case.case_id, filename, pdf_bytes)
 
     if run_pubmed:
+        llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
         case.medical_assessment = await run_pubmed_screening(case, llm)
         case.status = "screened"
 
@@ -175,20 +208,18 @@ async def approve_case(case_id: str, payload: ApprovalPayload) -> CaseRecord:
 
 @router.post("/{case_id}/regenerate-narratives", response_model=CaseRecord)
 async def regenerate_narratives(case_id: str) -> CaseRecord:
+    """Regenerate EN/KO narratives 100% locally (Zero-AI & Zero-PII) from structured E2B JSON."""
     case = repo.get(case_id)
     if not case:
         raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
-    llm = get_llm_provider(allow_fallback_to_mock=True)
-    result = await llm.generate_json(
-        "You are a Pharmacovigilance Medical Writer. Rewrite concise, accurate English (h_1_case_narrative_en) and Korean (case_narrative_ko) narratives strictly from the provided verified E2B JSON without fabricating missing values. Return JSON with keys h_1_case_narrative_en and case_narrative_ko.",
-        case.e2b.model_dump_json(indent=2),
-        task_name="regenerate_narratives",
-        context={"case_data": case.model_dump()},
+    rebuilt = build_deterministic_narratives(
+        case.e2b,
+        existing_ko=case.narratives.case_narrative_ko,
+        reporter_comment=case.narratives.h_2_reporter_comments,
     )
-    if result.get("h_1_case_narrative_en"):
-        case.narratives.h_1_case_narrative_en = str(result["h_1_case_narrative_en"])
-    if result.get("case_narrative_ko"):
-        case.narratives.case_narrative_ko = str(result["case_narrative_ko"])
+    case.narratives.h_1_case_narrative_en = rebuilt.h_1_case_narrative_en
+    if not case.narratives.case_narrative_ko.strip():
+        case.narratives.case_narrative_ko = rebuilt.case_narrative_ko
     repo.save(case)
     return case
 

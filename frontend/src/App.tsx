@@ -1,12 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Save,
-  ArrowLeft,
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Sparkles,
   FileOutput,
   BookOpen,
   Pill,
@@ -14,38 +12,50 @@ import {
   UserCheck,
   AlignLeft,
   Settings,
+  Upload,
+  FileSpreadsheet,
+  ShieldCheck,
+  Braces,
+  FileCode2,
+  Play,
+  RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { api } from './api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
-import { UploadPanel } from './components/UploadPanel';
 import { IcsrValidityBanner } from './components/IcsrValidityBanner';
 import { SourceTextDrawer } from './components/SourceTextDrawer';
 import { AISettingsModal } from './components/AISettingsModal';
 import { CasePatientTab } from './components/tabs/CasePatientTab';
 import { DrugsTab } from './components/tabs/DrugsTab';
 import { EventsLabsTab } from './components/tabs/EventsLabsTab';
-import { PubMedAssessmentTab } from './components/tabs/PubMedAssessmentTab';
 import { NarrativeTab } from './components/tabs/NarrativeTab';
-import { ExportPanel } from './components/ExportPanel';
+import { Literature4MRRSection } from './components/Literature4MRRSection';
+import { UserAssessmentSection } from './components/UserAssessmentSection';
 
-type TabKey = 'patient' | 'drugs' | 'events' | 'pubmed' | 'narrative' | 'export';
+type ParseSubTab = 'patient' | 'drugs' | 'events' | 'narrative' | 'json';
 
 export default function App() {
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [recentCases, setRecentCases] = useState<CaseRecord[]>([]);
   const [activeCase, setActiveCase] = useState<CaseRecord | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('patient');
+  const [parseTab, setParseTab] = useState<ParseSubTab>('patient');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [busyMessage, setBusyMessage] = useState('');
   const [saving, setSaving] = useState(false);
-  const [searchingPubmed, setSearchingPubmed] = useState(false);
   const [regeneratingNarr, setRegeneratingNarr] = useState(false);
   const [validation, setValidation] = useState<ExportValidationResult | null>(null);
+  const [xmlPreview, setXmlPreview] = useState<string | null>(null);
+  const [loadingXml, setLoadingXml] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -61,20 +71,6 @@ export default function App() {
     }
   };
 
-  const loadInitial = async () => {
-    try {
-      const [status, cases] = await Promise.all([api.getSystemStatus(), api.listCases()]);
-      setSystemStatus(status);
-      setRecentCases(cases);
-    } catch (err) {
-      showToast('error', `백엔드 연결 실패: ${(err as Error).message}`);
-    }
-  };
-
-  useEffect(() => {
-    void loadInitial();
-  }, []);
-
   const refreshValidation = async (caseId: string) => {
     try {
       const res = await api.validateE2B(caseId);
@@ -87,42 +83,73 @@ export default function App() {
   const openCase = async (record: CaseRecord) => {
     setActiveCase(record);
     setDirty(false);
-    setActiveTab('patient');
+    setXmlPreview(null);
     await refreshValidation(record.case_id);
   };
 
-  const handleUploadPdf = async (file: File, runPubmed: boolean) => {
-    setBusy(true);
-    setBusyMessage(
-      runPubmed
-        ? 'SAE PDF → Markdown 변환 → AI E2B(R3) 추출 → PubMed 문헌 검색 중...'
-        : 'SAE PDF → Markdown 변환 및 AI E2B(R3) 구조화 추출 중...',
-    );
+  const loadInitial = async () => {
     try {
-      const created = await api.uploadPdf(file, runPubmed);
+      const [status, cases] = await Promise.all([api.getSystemStatus(), api.listCases()]);
+      setSystemStatus(status);
+      setRecentCases(cases);
+      if (cases.length > 0 && !activeCase) {
+        await openCase(cases[0]);
+      }
+    } catch (err) {
+      showToast('error', `백엔드 연결 실패: ${(err as Error).message}`);
+    }
+  };
+
+  useEffect(() => {
+    void loadInitial();
+  }, []);
+
+  const handleUploadPdf = async (file: File) => {
+    setBusy(true);
+    setBusyMessage('100% 로컬 Zero-AI 파이프라인: pdfplumber + Pydantic으로 PDF → JSON 파싱 중...');
+    try {
+      const created = await api.uploadPdf(file, false);
       setRecentCases((prev) => [created, ...prev.filter((c) => c.case_id !== created.case_id)]);
       await openCase(created);
-      showToast('success', `${created.case_id} 추출이 완료되었습니다.`);
+      showToast('success', `${created.case_id} 로컬 PDF 파싱(Zero-AI)이 완료되었습니다.`);
     } catch (err) {
-      showToast('error', `업로드/추출 오류: ${(err as Error).message}`);
+      showToast('error', `PDF 파싱 오류: ${(err as Error).message}`);
     } finally {
       setBusy(false);
       setBusyMessage('');
     }
   };
 
-  const handleRunTestMode = async (runPubmed: boolean) => {
+  const handleUploadExcel = async (file: File) => {
     setBusy(true);
-    setBusyMessage(
-      runPubmed
-        ? '테스트 모드: 샘플 SAE PDF → Markdown → E2B(R3) 추출 → 실제 PubMed 조회 중...'
-        : '테스트 모드: 샘플 SAE PDF → Markdown 및 E2B(R3) 추출 중...',
-    );
+    setBusyMessage('100% 로컬 Zero-AI 파이프라인: openpyxl + Pydantic으로 다건 SAE Excel → JSON 파싱 중...');
     try {
-      const created = await api.runTestMode(runPubmed);
+      const createdList = await api.uploadExcel(file);
+      const createdIds = new Set(createdList.map((c) => c.case_id));
+      setRecentCases((prev) => [...createdList, ...prev.filter((c) => !createdIds.has(c.case_id))]);
+      if (createdList.length > 0) {
+        await openCase(createdList[0]);
+      }
+      showToast(
+        'success',
+        `Excel 파일에서 총 ${createdList.length}건의 SAE 케이스를 로컬 파싱(Zero-AI)했습니다.`,
+      );
+    } catch (err) {
+      showToast('error', `Excel 파싱 오류: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+      setBusyMessage('');
+    }
+  };
+
+  const handleRunTestMode = async () => {
+    setBusy(true);
+    setBusyMessage('테스트 모드: 샘플 CDMS SAE PDF → 100% 로컬 Zero-AI JSON 파싱 중...');
+    try {
+      const created = await api.runTestMode(false);
       setRecentCases((prev) => [created, ...prev.filter((c) => c.case_id !== created.case_id)]);
       await openCase(created);
-      showToast('success', `테스트 케이스 ${created.case_id}가 준비되었습니다.`);
+      showToast('success', `샘플 케이스 ${created.case_id} 로컬 파싱이 완료되었습니다.`);
     } catch (err) {
       showToast('error', `테스트 모드 오류: ${(err as Error).message}`);
     } finally {
@@ -136,15 +163,23 @@ export default function App() {
     setDirty(true);
   };
 
+  const handleCaseSyncedFromServer = (updated: CaseRecord) => {
+    setActiveCase(updated);
+    setDirty(false);
+    setRecentCases((prev) => prev.map((c) => (c.case_id === updated.case_id ? updated : c)));
+  };
+
   const handleSave = async (): Promise<CaseRecord | null> => {
     if (!activeCase) return null;
     setSaving(true);
     try {
       const saved = await api.updateCase(activeCase);
-      setActiveCase(saved);
-      setDirty(false);
-      setRecentCases((prev) => prev.map((c) => (c.case_id === saved.case_id ? saved : c)));
+      handleCaseSyncedFromServer(saved);
       await refreshValidation(saved.case_id);
+      if (xmlPreview !== null) {
+        const xml = await api.fetchE2BXmlText(saved.case_id);
+        setXmlPreview(xml);
+      }
       showToast('success', '검토 수정사항이 저장되었습니다.');
       return saved;
     } catch (err) {
@@ -152,27 +187,6 @@ export default function App() {
       return null;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleRunPubmedSearch = async (customQuery?: string) => {
-    if (!activeCase) return;
-    if (dirty) {
-      await handleSave();
-    }
-    setSearchingPubmed(true);
-    try {
-      const updated = await api.runPubmedScreen(activeCase.case_id, customQuery);
-      setActiveCase(updated);
-      setDirty(false);
-      showToast(
-        'success',
-        `PubMed 조회 완료: ${updated.medical_assessment.pubmed.articles.length}편의 실제 문헌이 로드되었습니다.`,
-      );
-    } catch (err) {
-      showToast('error', `PubMed 검색 오류: ${(err as Error).message}`);
-    } finally {
-      setSearchingPubmed(false);
     }
   };
 
@@ -184,11 +198,10 @@ export default function App() {
     setRegeneratingNarr(true);
     try {
       const updated = await api.regenerateNarratives(activeCase.case_id);
-      setActiveCase(updated);
-      setDirty(false);
-      showToast('success', '수정된 E2B 데이터를 기반으로 영문/국문 Narrative가 재생성되었습니다.');
+      handleCaseSyncedFromServer(updated);
+      showToast('success', '로컬 E2B JSON 기반으로 영문/국문 Narrative가 갱신되었습니다 (Zero-AI).');
     } catch (err) {
-      showToast('error', `Narrative 재생성 오류: ${(err as Error).message}`);
+      showToast('error', `Narrative 갱신 오류: ${(err as Error).message}`);
     } finally {
       setRegeneratingNarr(false);
     }
@@ -202,11 +215,9 @@ export default function App() {
         await api.updateCase(activeCase);
       }
       const approved = await api.approveCase(activeCase.case_id, reviewerName, reviewerNotes);
-      setActiveCase(approved);
-      setDirty(false);
-      setRecentCases((prev) => prev.map((c) => (c.case_id === approved.case_id ? approved : c)));
+      handleCaseSyncedFromServer(approved);
       await refreshValidation(approved.case_id);
-      showToast('success', '검토 승인이 완료되었습니다. 이제 MRR(.docx)과 E2B(R3) XML을 다운로드할 수 있습니다.');
+      showToast('success', '검토 승인이 완료되었습니다. E2B(R3) XML 및 MRR(.docx)을 내려받으세요.');
     } catch (err) {
       showToast('error', `승인 오류: ${(err as Error).message}`);
     } finally {
@@ -214,71 +225,116 @@ export default function App() {
     }
   };
 
-  const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+  const handleToggleXmlPreview = async () => {
+    if (!activeCase) return;
+    if (xmlPreview !== null) {
+      setXmlPreview(null);
+      return;
+    }
+    if (dirty) {
+      await handleSave();
+    }
+    setLoadingXml(true);
+    try {
+      const xml = await api.fetchE2BXmlText(activeCase.case_id);
+      setXmlPreview(xml);
+    } catch (err) {
+      showToast('error', `XML 미리보기 실패: ${(err as Error).message}`);
+    } finally {
+      setLoadingXml(false);
+    }
+  };
+
+  const scrollToStep = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const parseSubTabs: { key: ParseSubTab; label: string; icon: React.ReactNode }[] = [
     { key: 'patient', label: '기본 / 보고자 / 환자', icon: <UserCheck className="h-3.5 w-3.5" /> },
     { key: 'drugs', label: '의심·병용약물 (G.k)', icon: <Pill className="h-3.5 w-3.5" /> },
     { key: 'events', label: '이상사례 · MedDRA · 검사', icon: <Activity className="h-3.5 w-3.5" /> },
-    { key: 'pubmed', label: 'PubMed 문헌 & 3요소 평가', icon: <BookOpen className="h-3.5 w-3.5" /> },
     { key: 'narrative', label: 'EN / KO Narrative', icon: <AlignLeft className="h-3.5 w-3.5" /> },
-    { key: 'export', label: '승인 & DOCX / XML 생성', icon: <FileOutput className="h-3.5 w-3.5" /> },
+    { key: 'json', label: 'Pydantic JSON 원문', icon: <Braces className="h-3.5 w-3.5" /> },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            {activeCase && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveCase(null);
-                  setValidation(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" /> 케이스 목록
-              </button>
-            )}
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-white">
-                MR
+    <div className="min-h-screen bg-slate-50 pb-16">
+      {/* Sticky Unified Top Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs shadow-2xs">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-white">
+              MR
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-slate-900 leading-tight">MRRDrafter 0.2</span>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                  🔒 100% Zero-AI · Zero-PII 로컬 파싱
+                </span>
               </div>
-              <div>
-                <div className="text-sm font-bold text-slate-900 leading-tight">MRRDrafter 0.1</div>
-                <div className="text-[11px] text-slate-500">
-                  {activeCase ? `${activeCase.case_id} · ${activeCase.source_document.filename}` : 'Pharmacovigilance MRR & ICH E2B(R3)'}
-                </div>
+              <div className="text-[11px] text-slate-500">
+                {activeCase
+                  ? `${activeCase.case_id} · ${activeCase.source_document.batch_label || activeCase.source_document.filename}`
+                  : '단일 화면 1~6단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          {/* Step Jump Pills */}
+          <nav className="hidden xl:flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-[11px] font-semibold text-slate-600">
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-1')}
+              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+            >
+              1. 업로드
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-3')}
+              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+            >
+              2·3. 로컬 JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-4')}
+              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+            >
+              4. E2B XML
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-5')}
+              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-indigo-700"
+            >
+              5. 문헌검색기4MRR
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-6')}
+              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-emerald-700"
+            >
+              6. 인과성·예측성
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setAiSettingsOpen(true)}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
                 systemStatus?.has_active_api_key
-                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100'
                   : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
               }`}
-              title="클릭하여 AI 프로바이더 및 API 키 설정"
+              title="문헌검색기4MRR AI 번역 전용 설정"
             >
               <Settings className="h-3.5 w-3.5" />
-              {systemStatus ? (
-                systemStatus.has_active_api_key ? (
-                  <span>
-                    AI: {systemStatus.configured_llm_provider} ({systemStatus.configured_llm_model})
-                  </span>
-                ) : (
-                  <span>
-                    AI 설정 ({systemStatus.configured_llm_provider} · 키 미설정)
-                  </span>
-                )
-              ) : (
-                <span>AI 설정</span>
-              )}
+              {systemStatus?.has_active_api_key
+                ? `문헌 AI: ${systemStatus.configured_llm_provider}`
+                : '문헌검색기 AI 설정'}
             </button>
 
             {activeCase && (
@@ -286,17 +342,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <FileText className="h-3.5 w-3.5 text-blue-600" />
-                  원문 PDF 대조
+                  원문 대조
                 </button>
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition ${
-                    dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-700 hover:bg-slate-800'
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition ${
+                    dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-800 hover:bg-slate-900'
                   } disabled:opacity-50`}
                 >
                   {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
@@ -313,9 +369,7 @@ export default function App() {
         <div className="fixed bottom-5 right-5 z-50">
           <div
             className={`flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-semibold shadow-lg ${
-              toast.type === 'success'
-                ? 'bg-emerald-900 text-white'
-                : 'bg-rose-900 text-white'
+              toast.type === 'success' ? 'bg-emerald-900 text-white' : 'bg-rose-900 text-white'
             }`}
           >
             {toast.type === 'success' ? (
@@ -328,87 +382,403 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content */}
-      {!activeCase ? (
-        <UploadPanel
-          systemStatus={systemStatus}
-          recentCases={recentCases}
-          busy={busy}
-          busyMessage={busyMessage}
-          onOpenAISettings={() => setAiSettingsOpen(true)}
-          onUploadPdf={handleUploadPdf}
-          onRunTestMode={handleRunTestMode}
-          onSelectCase={(c) => void openCase(c)}
-        />
-      ) : (
-        <main className="mx-auto max-w-7xl px-4 py-5 space-y-5">
-          <IcsrValidityBanner caseRecord={activeCase} />
-
-          {/* HITL Navigation Tabs */}
-          <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
-            {tabs.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.key);
-                  if (tab.key === 'export') {
-                    void refreshValidation(activeCase.case_id);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                  activeTab === tab.key
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            ))}
+      {/* Single-Screen Vertical 1~6 Workspace */}
+      <main className="mx-auto max-w-7xl px-4 py-5 space-y-6">
+        {/* ================= STEP 1: PDF (Default) + Multi-SAE Excel Upload ================= */}
+        <section
+          id="step-1"
+          className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                  1
+                </span>
+                <h2 className="text-base font-bold text-slate-900">
+                  SAE Report 입력 파일 업로드 (PDF 기본 · 다건 Excel 지원)
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                모든 과제에서 제공되는 <strong>PDF 분석이 기본</strong>이며, CDMS 다건 SAE 데이터셋 Excel(<code>.xlsx</code>)도 지원합니다.
+                업로드 즉시 <strong>100% 로컬 Python(pdfplumber / openpyxl + Pydantic)</strong>으로 외부 전송 없이 JSON 변환됩니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRunTestMode()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5 text-blue-600" />
+              샘플 PDF 테스트 모드
+            </button>
           </div>
 
-          {/* Tab Panel */}
-          <div>
-            {activeTab === 'patient' && (
-              <CasePatientTab caseRecord={activeCase} onChange={handleCaseChange} />
-            )}
-            {activeTab === 'drugs' && (
-              <DrugsTab caseRecord={activeCase} onChange={handleCaseChange} />
-            )}
-            {activeTab === 'events' && (
-              <EventsLabsTab caseRecord={activeCase} onChange={handleCaseChange} />
-            )}
-            {activeTab === 'pubmed' && (
-              <PubMedAssessmentTab
-                caseRecord={activeCase}
-                searching={searchingPubmed}
-                onChange={handleCaseChange}
-                onRunPubmedSearch={handleRunPubmedSearch}
+          {busy && (
+            <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-900">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+              <span>{busyMessage}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* PDF Upload (Primary/Default) */}
+            <div
+              onClick={() => !busy && pdfInputRef.current?.click()}
+              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-4 transition hover:border-blue-500 hover:bg-blue-50"
+            >
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept=".pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadPdf(f);
+                  e.target.value = '';
+                }}
               />
-            )}
-            {activeTab === 'narrative' && (
-              <NarrativeTab
-                caseRecord={activeCase}
-                regenerating={regeneratingNarr}
-                onChange={handleCaseChange}
-                onRegenerate={handleRegenerateNarratives}
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                  SAE Report PDF 업로드
+                  <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">기본</span>
+                </div>
+                <div className="mt-0.5 text-xs text-slate-600">
+                  단건 CDMS SAE PDF → pdfplumber + 취소선/삭제행 자동 제외 → Pydantic JSON
+                </div>
+              </div>
+            </div>
+
+            {/* Excel Multi-SAE Upload */}
+            <div
+              onClick={() => !busy && excelInputRef.current?.click()}
+              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 transition hover:border-emerald-500 hover:bg-emerald-50"
+            >
+              <input
+                ref={excelInputRef}
+                type="file"
+                accept=".xlsx,.xlsm"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadExcel(f);
+                  e.target.value = '';
+                }}
               />
-            )}
-            {activeTab === 'export' && (
-              <ExportPanel
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <FileSpreadsheet className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                  CDMS SAE Excel 데이터셋 업로드
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                    다건 SAE 일괄 파싱
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs text-slate-600">
+                  SAE_PI/RI/SI/AE/IP/CM/LB/MH/NC 시트 기준 · 여러 SAE 케이스를 한 번에 로컬 JSON 변환
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Loaded Cases Selector (Ideal for switching between multi-SAE Excel rows & PDFs on ONE screen) */}
+          {recentCases.length > 0 && (
+            <div className="border-t border-slate-100 pt-3">
+              <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>작업 중인 SAE 케이스 선택 ({recentCases.length}건)</span>
+                <span className="text-[11px] font-normal text-slate-500">
+                  클릭하면 아래 2~6단계 화면이 선택한 케이스로 즉시 전환됩니다.
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
+                {recentCases.map((c) => {
+                  const isActive = activeCase?.case_id === c.case_id;
+                  const rx = c.e2b.reactions[0];
+                  const isExcel = c.source_document.source_format === 'excel';
+                  return (
+                    <button
+                      key={c.case_id}
+                      type="button"
+                      onClick={() => void openCase(c)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                        isActive
+                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span
+                        className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                          isExcel
+                            ? isActive
+                              ? 'bg-emerald-500 text-white'
+                              : 'bg-emerald-100 text-emerald-800'
+                            : isActive
+                              ? 'bg-blue-500 text-white'
+                              : 'bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        {isExcel ? 'XLSX' : 'PDF'}
+                      </span>
+                      <span className="font-semibold">
+                        {c.source_document.batch_label ||
+                          `${c.e2b.study.subject_id || c.case_id} · ${rx?.term_en || rx?.e_i_1_1a_verbatim_term || c.source_document.filename}`}
+                      </span>
+                      {c.review_metadata.approved_for_export && (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {!activeCase ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+            위 <strong>Step 1</strong>에서 SAE PDF 또는 Excel 파일을 업로드하거나 <strong>샘플 PDF 테스트 모드</strong>를 실행하면,
+            이 화면 아래에 <strong>Step 2~6 전체 작업 영역</strong>이 바로 펼쳐집니다.
+          </div>
+        ) : (
+          <>
+            {/* ================= STEP 2 & 3: Zero-AI Local JSON Parsing & Review ================= */}
+            <section
+              id="step-3"
+              className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                      3
+                    </span>
+                    <h2 className="text-base font-bold text-slate-900">
+                      100% Zero-AI · Zero-PII 로컬 파싱 결과 (Pydantic JSON 검토 및 수정)
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    파싱 엔진: <code>{activeCase.source_document.llm_model_used || 'python-pdfplumber-pydantic'}</code> ·
+                    외부 AI API 호출 없음 (환자 개인정보 100% 로컬 처리)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={api.caseJsonUrl(activeCase.case_id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Braces className="h-3.5 w-3.5 text-slate-600" />
+                    JSON 다운로드
+                  </a>
+                </div>
+              </div>
+
+              <IcsrValidityBanner caseRecord={activeCase} />
+
+              {/* Compact Sub-Tabs for Structured E2B JSON */}
+              <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
+                {parseSubTabs.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setParseTab(t.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      parseTab === t.key
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {t.icon}
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                {parseTab === 'patient' && (
+                  <CasePatientTab caseRecord={activeCase} onChange={handleCaseChange} />
+                )}
+                {parseTab === 'drugs' && (
+                  <DrugsTab caseRecord={activeCase} onChange={handleCaseChange} />
+                )}
+                {parseTab === 'events' && (
+                  <EventsLabsTab caseRecord={activeCase} onChange={handleCaseChange} />
+                )}
+                {parseTab === 'narrative' && (
+                  <NarrativeTab
+                    caseRecord={activeCase}
+                    regenerating={regeneratingNarr}
+                    onChange={handleCaseChange}
+                    onRegenerate={handleRegenerateNarratives}
+                  />
+                )}
+                {parseTab === 'json' && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-xs text-emerald-300 overflow-x-auto max-h-[460px] overflow-y-auto">
+                    <pre className="font-mono text-[11px] leading-relaxed">
+                      {JSON.stringify(activeCase.e2b, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* ================= STEP 4: JSON -> E2B(R3) XML ================= */}
+            <section
+              id="step-4"
+              className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
+                      4
+                    </span>
+                    <h2 className="text-base font-bold text-slate-900">
+                      JSON → ICH E2B(R3) XML 검증 및 작성
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Step 3에서 확정된 Pydantic JSON으로부터 HL7 v3 ICSR (<code>MCCI_IN200100UV01</code> / <code>PORR_IN049016UV</code>) XML을 100% 로컬로 생성합니다.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void refreshValidation(activeCase.case_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    재검증
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingXml}
+                    onClick={() => void handleToggleXmlPreview()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                  >
+                    {loadingXml ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : xmlPreview !== null ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                    {xmlPreview !== null ? 'XML 미리보기 닫기' : 'XML 미리보기'}
+                  </button>
+                  <a
+                    href={api.e2bXmlUrl(activeCase.case_id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                  >
+                    <FileCode2 className="h-4 w-4" />
+                    E2B(R3) XML 다운로드
+                  </a>
+                </div>
+              </div>
+
+              {validation && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-xs ${
+                    validation.is_valid_for_e2b
+                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
+                      : 'border-rose-200 bg-rose-50 text-rose-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <ShieldCheck className="h-4 w-4" />
+                    {validation.is_valid_for_e2b
+                      ? `E2B(R3) 필수 구조 검증 통과 (오류 0건 · 참고/경고 ${validation.warning_count}건)`
+                      : `E2B(R3) 오류 ${validation.error_count}건 · 경고 ${validation.warning_count}건`}
+                  </div>
+                  {validation.issues.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-[11px]">
+                      {validation.issues.map((iss, i) => (
+                        <li key={i}>
+                          <span className="font-mono font-semibold">[{iss.code}]</span> {iss.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {xmlPreview !== null && (
+                <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-xs text-sky-200 overflow-x-auto max-h-[400px] overflow-y-auto">
+                  <pre className="font-mono text-[11px] leading-relaxed">{xmlPreview}</pre>
+                </div>
+              )}
+            </section>
+
+            {/* ================= STEP 5: 문헌검색기4MRR (ONLY AI) + Excel + Number Selection ================= */}
+            <section
+              id="step-5"
+              className="scroll-mt-20 rounded-2xl border border-indigo-200 bg-white p-5 shadow-2xs space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                      5
+                    </span>
+                    <h2 className="text-base font-bold text-slate-900">
+                      문헌검색기4MRR ([의심약물명 + 이상사례명]) · Excel 검토 및 선택 번호 입력
+                    </h2>
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                      유일한 AI 사용 단계
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    LTR-ID(<code>문헌검색기4MRR</code> 브랜치)와 동일한 방식으로 문헌을 검색·번역하고 Excel로 출력합니다.
+                    엑셀 검토 후 채택할 문헌의 <strong>번호(n개)</strong>를 입력해 주세요.
+                  </p>
+                </div>
+              </div>
+
+              <Literature4MRRSection
+                caseRecord={activeCase}
+                systemStatus={systemStatus}
+                onCaseUpdated={handleCaseSyncedFromServer}
+                onOpenAISettings={() => setAiSettingsOpen(true)}
+                onToast={showToast}
+              />
+            </section>
+
+            {/* ================= STEP 6: User Causality & Expectedness Judgment + Final Exports ================= */}
+            <section
+              id="step-6"
+              className="scroll-mt-20 rounded-2xl border border-emerald-200 bg-white p-5 shadow-2xs space-y-4"
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 text-xs font-bold text-white">
+                    6
+                  </span>
+                  <h2 className="text-base font-bold text-slate-900">
+                    인과성 평가 · 예측성 평가 (사용자 직접 작성) 및 최종 MRR / XML 출력
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Step 1~5의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 의학적 인과성과 예측성을 직접 판단하여 작성합니다.
+                </p>
+              </div>
+
+              <UserAssessmentSection
                 caseRecord={activeCase}
                 validation={validation}
                 saving={saving}
-                onRefreshValidation={() => refreshValidation(activeCase.case_id)}
+                onChange={handleCaseChange}
                 onApprove={handleApprove}
               />
-            )}
-          </div>
-        </main>
-      )}
+            </section>
+          </>
+        )}
+      </main>
 
-      {/* Original PDF Reference Drawer */}
+      {/* Original PDF/Excel Reference Drawer */}
       {activeCase && (
         <SourceTextDrawer
           open={drawerOpen}
@@ -419,7 +789,7 @@ export default function App() {
         />
       )}
 
-      {/* AI Provider & API Key Settings Modal */}
+      {/* AI Provider & API Key Settings Modal (Used ONLY for 문헌검색기4MRR) */}
       <AISettingsModal
         open={aiSettingsOpen}
         onClose={() => setAiSettingsOpen(false)}
