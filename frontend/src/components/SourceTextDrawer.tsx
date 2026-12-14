@@ -23,7 +23,7 @@ export const SourceTextDrawer: React.FC<SourceTextDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]">
-      <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
+      <div className="flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-blue-600" />
@@ -33,7 +33,7 @@ export const SourceTextDrawer: React.FC<SourceTextDrawerProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[14px]">
               <button
                 type="button"
                 onClick={() => setMode('markdown')}
@@ -65,7 +65,7 @@ export const SourceTextDrawer: React.FC<SourceTextDrawerProps> = ({
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
           {mode === 'markdown' && markdownText ? (
-            <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-slate-100">
+            <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[14px] leading-relaxed text-slate-100">
               {markdownText}
             </pre>
           ) : (

@@ -10,7 +10,7 @@ interface NarrativeTabProps {
 }
 
 const textareaCls =
-  'w-full rounded-xl border border-slate-300 bg-white p-3.5 text-xs leading-relaxed text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+  'w-full rounded-xl border border-slate-300 bg-white p-4 text-[16.5px] leading-[1.75] text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
 
 export const NarrativeTab: React.FC<NarrativeTabProps> = ({
   caseRecord,
@@ -25,13 +25,13 @@ export const NarrativeTab: React.FC<NarrativeTabProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold text-slate-900">
+          <h3 className="text-base font-bold text-slate-900">
             영문 / 국문 Case Narrative 편집 (ICH Section H.1 & MRR 국문 요약)
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="mt-0.5 text-[15px] text-slate-600">
             영문 Narrative(H.1)는 E2B(R3) XML과 MRR(.docx)에 모두 반영되며, 국문 Narrative는 MRR(.docx)에 포함됩니다.
           </p>
         </div>
@@ -39,12 +39,12 @@ export const NarrativeTab: React.FC<NarrativeTabProps> = ({
           type="button"
           disabled={regenerating}
           onClick={() => void onRegenerate()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
         >
           {regenerating ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-4 w-4" />
           )}
           수정된 E2B 데이터로 초안 재생성
         </button>

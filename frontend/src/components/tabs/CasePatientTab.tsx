@@ -8,8 +8,8 @@ interface CasePatientTabProps {
 }
 
 const inputCls =
-  'w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
-const labelCls = 'block text-[11px] font-semibold text-slate-600 mb-1';
+  'w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] leading-snug text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+const labelCls = 'block text-[14.5px] font-semibold text-slate-700 mb-1.5';
 
 export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onChange }) => {
   const { e2b } = caseRecord;

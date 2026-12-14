@@ -8,8 +8,8 @@ interface EventsLabsTabProps {
 }
 
 const inputCls =
-  'w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
-const labelCls = 'block text-[11px] font-semibold text-slate-600 mb-1';
+  'w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] leading-snug text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+const labelCls = 'block text-[14.5px] font-semibold text-slate-700 mb-1.5';
 
 export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChange }) => {
   const { reactions, tests_and_procedures: labs } = caseRecord.e2b;
@@ -145,11 +145,11 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-slate-900">이상사례 #{idx + 1}</span>
                 {rx.meddra.verified_by_reviewer ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[14px] font-semibold text-emerald-800">
                     <CheckCircle2 className="h-3 w-3" /> MedDRA 검토자 확인 완료
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[14px] font-semibold text-amber-800">
                     <AlertCircle className="h-3 w-3" /> MedDRA 검토자 확인 필요
                   </span>
                 )}
@@ -277,7 +277,7 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
 
               {rx.meddra.candidates.length > 0 && (
                 <div>
-                  <div className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold text-indigo-700">
+                  <div className="mb-1.5 flex items-center gap-1 text-[14px] font-semibold text-indigo-700">
                     <Sparkles className="h-3.5 w-3.5" /> 참고용 추천 후보 (클릭 시 아래 입력란에 적용):
                   </div>
                   <div className="grid gap-2 sm:grid-cols-3">
@@ -290,15 +290,15 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-slate-900">{cand.pt_name}</span>
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 uppercase">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[14px] font-medium text-slate-600 uppercase">
                             {cand.confidence}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
+                        <p className="mt-0.5 text-[14px] text-slate-600">
                           LLT: {cand.llt_name} · SOC: {cand.soc_name || '-'}
                         </p>
                         {cand.rationale && (
-                          <p className="mt-1 text-[10px] text-slate-500 line-clamp-2">{cand.rationale}</p>
+                          <p className="mt-1 text-[14px] text-slate-500 line-clamp-2">{cand.rationale}</p>
                         )}
                       </button>
                     ))}
@@ -412,7 +412,7 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+              <tr className="border-b border-slate-200 text-[14px] text-slate-500">
                 <th className="py-2 pr-2">검사일</th>
                 <th className="py-2 pr-2">항목명 (Test Name)</th>
                 <th className="py-2 pr-2">수치 / 결과</th>
@@ -426,7 +426,7 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
             <tbody className="divide-y divide-slate-100">
               {labs.map((lb, idx) => (
                 <tr key={lb.id || idx}>
-                  <td className="py-1.5 pr-2 w-28">
+                  <td className="py-2 pr-2 min-w-[145px]">
                     <input
                       className={inputCls}
                       value={lb.f_r_1_test_date ?? ''}
@@ -441,7 +441,7 @@ export const EventsLabsTab: React.FC<EventsLabsTabProps> = ({ caseRecord, onChan
                       onChange={(e) => updateLab(idx, { f_r_2_1_test_name: e.target.value || null })}
                     />
                   </td>
-                  <td className="py-1.5 pr-2 w-28">
+                  <td className="py-2 pr-2 min-w-[145px]">
                     <input
                       className={inputCls}
                       value={lb.f_r_3_2_result_value ?? lb.f_r_3_4_unstructured_result ?? ''}

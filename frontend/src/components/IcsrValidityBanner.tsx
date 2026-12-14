@@ -110,11 +110,11 @@ export const IcsrValidityBanner: React.FC<IcsrValidityBannerProps> = ({ caseReco
                 key={idx}
                 className="flex flex-wrap items-center gap-2 rounded bg-rose-50/70 px-2.5 py-1.5 text-xs text-slate-700"
               >
-                <span className="rounded bg-rose-200 px-1.5 py-0.5 text-[10px] font-bold text-rose-900">
+                <span className="rounded bg-rose-200 px-1.5 py-0.5 text-[14px] font-bold text-rose-900">
                   P.{dr.page_number} · {dr.section} · No.{dr.row_no || '-'}
                 </span>
                 <span className="line-through text-slate-500">{dr.raw_cells.join(' | ')}</span>
-                <span className="ml-auto text-[11px] text-rose-700">{dr.reason}</span>
+                <span className="ml-auto text-[14px] text-rose-700">{dr.reason}</span>
               </div>
             ))}
           </div>

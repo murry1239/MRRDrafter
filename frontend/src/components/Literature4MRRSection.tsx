@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Search,
-  Download,
   CheckSquare,
   ExternalLink,
   Loader2,
@@ -177,11 +176,11 @@ export const Literature4MRRSection: React.FC<Props> = ({
   const selectedArticles = pm.articles.filter((a) => a.selected_for_mrr);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* AI-only notice */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-900">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 shrink-0 text-indigo-600" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-5 py-3.5 text-[15px] leading-relaxed text-indigo-950">
+        <div className="flex items-start gap-2.5">
+          <Sparkles className="h-5 w-5 shrink-0 mt-0.5 text-indigo-600" />
           <span>
             <strong>AI 사용 전용 구간 (문헌검색기4MRR):</strong> 환자 개인정보(PII)는 전송되지 않으며,
             오직 <strong>[의심약물명 + 이상사례명]</strong>으로 검색된 공개 논문 제목·초록의 한글 번역/요약에만 AI를 사용합니다.
@@ -190,9 +189,9 @@ export const Literature4MRRSection: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenAISettings}
-          className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-[14.5px] font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100 cursor-pointer"
         >
-          <Settings className="h-3.5 w-3.5" />
+          <Settings className="h-4 w-4" />
           {systemStatus?.has_active_api_key
             ? `AI 설정 (${systemStatus.configured_llm_provider})`
             : 'AI 키 설정'}
@@ -200,13 +199,13 @@ export const Literature4MRRSection: React.FC<Props> = ({
       </div>
 
       {/* Search Form */}
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 md:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-5 md:grid-cols-12">
         <div className="md:col-span-2">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">검색 사이트</label>
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">검색 사이트</label>
           <select
             value={site}
             onChange={(e) => setSite(e.target.value as SiteOption)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] font-medium text-slate-900"
           >
             <option value="PubMed">PubMed</option>
             <option value="KoreaMed">KoreaMed</option>
@@ -216,7 +215,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
         </div>
 
         <div className="md:col-span-4">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">
             의심약물명 (또는 성분명 · 쉼표로 동의어 OR)
           </label>
           <input
@@ -224,12 +223,12 @@ export const Literature4MRRSection: React.FC<Props> = ({
             value={drugTerms}
             onChange={(e) => setDrugTerms(e.target.value)}
             placeholder="예: lasmiditan, atorvastatin"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           />
         </div>
 
         <div className="md:col-span-4">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">
             이상사례명 (AND 조합 · 쉼표로 동의어 OR)
           </label>
           <input
@@ -237,48 +236,48 @@ export const Literature4MRRSection: React.FC<Props> = ({
             value={aeTerms}
             onChange={(e) => setAeTerms(e.target.value)}
             placeholder="예: Vasovagal syncope, chest pain"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">최대 건수</label>
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">최대 건수</label>
           <input
             type="number"
             min={1}
             max={200}
             value={maxResults}
             onChange={(e) => setMaxResults(Number(e.target.value) || 30)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">시작일</label>
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">시작일</label>
           <input
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-[15.5px] text-slate-900"
           />
         </div>
 
         <div className="md:col-span-2">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">종료일</label>
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">종료일</label>
           <input
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-[15.5px] text-slate-900"
           />
         </div>
 
         <div className="md:col-span-3">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">AI 번역/요약 옵션</label>
+          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">AI 번역/요약 옵션</label>
           <select
             value={aiMode}
             onChange={(e) => setAiMode(e.target.value as AIModeOption)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           >
             <option value="translate">AI 초록 한글 번역 (전체)</option>
             <option value="summary">AI 초록 한글 요약</option>
@@ -286,14 +285,14 @@ export const Literature4MRRSection: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="md:col-span-2 flex items-end pb-1">
+        <div className="md:col-span-2 flex items-end pb-2">
           {site === 'PubMed' && (
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-[15.5px] font-medium text-slate-800 cursor-pointer">
               <input
                 type="checkbox"
                 checked={freeFullText}
                 onChange={(e) => setFreeFullText(e.target.checked)}
-                className="rounded border-slate-300"
+                className="h-5 w-5 rounded border-slate-300"
               />
               Free Full Text만
             </label>
@@ -305,9 +304,9 @@ export const Literature4MRRSection: React.FC<Props> = ({
             type="button"
             disabled={searching}
             onClick={() => void handleSearch()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-[16px] font-bold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
           >
-            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+            {searching ? <Loader2 className="h-5 w-5 animate-spin" /> : <Search className="h-5 w-5" />}
             {searching ? '문헌 검색 / 번역 중...' : '문헌검색기4MRR 실행'}
           </button>
         </div>
@@ -315,12 +314,12 @@ export const Literature4MRRSection: React.FC<Props> = ({
 
       {/* Query info & error */}
       {pm.queries_used && pm.queries_used.length > 0 && (
-        <div className="rounded-lg bg-slate-100 px-3 py-2 text-[11px] text-slate-600">
-          <span className="font-semibold text-slate-800">실행 검색식 ({pm.site || 'PubMed'}):</span>{' '}
-          <code className="break-all text-slate-700">{pm.queries_used[0]}</code>
-          {pm.searched_at && <span className="ml-2 text-slate-400">· {pm.searched_at}</span>}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-[14.5px] leading-relaxed text-slate-700">
+          <span className="font-bold text-slate-900">실행 검색식 ({pm.site || 'PubMed'}):</span>
+          <code className="break-all text-[14.5px] text-slate-800">{pm.queries_used[0]}</code>
+          {pm.searched_at && <span className="text-slate-500">· {pm.searched_at}</span>}
           {pm.ai_model_used && (
-            <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+            <span className="rounded-md bg-indigo-100 px-2.5 py-0.5 text-[14px] font-semibold text-indigo-800">
               AI: {pm.ai_model_used}
             </span>
           )}
@@ -328,121 +327,160 @@ export const Literature4MRRSection: React.FC<Props> = ({
       )}
 
       {pm.error_message && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900">
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
           <span>{pm.error_message}</span>
         </div>
       )}
 
       {/* Excel Download + Numbered Selection Bar (Step 5 core workflow!) */}
       {pm.articles.length > 0 && (
-        <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+        <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/50 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold text-emerald-900">
+              <div className="text-[17px] font-bold text-emerald-950">
                 검색 결과 총 {pm.articles.length}편 (번호 1 ~ {pm.articles.length})
               </div>
-              <div className="text-[11px] text-emerald-700">
+              <div className="mt-0.5 text-[15px] text-emerald-800">
                 ① Excel 파일로 내려받아 검토한 뒤 → ② 아래 칸에 채택할 문헌 번호(n개)를 입력하거나 표에서 직접 체크하세요.
               </div>
             </div>
             <a
               href={api.literatureExcelUrl(caseRecord.case_id)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-800"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-[15.5px] font-bold text-white shadow-xs hover:bg-emerald-800"
             >
-              <FileSpreadsheet className="h-4 w-4" />
+              <FileSpreadsheet className="h-5 w-5" />
               문헌검색 결과 Excel (.xlsx) 다운로드
             </a>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-emerald-200/80 pt-3">
-            <label className="text-xs font-bold text-slate-800">선택할 문헌 번호 입력:</label>
+          <div className="flex flex-wrap items-center gap-3 border-t border-emerald-200/80 pt-3.5">
+            <label className="text-[15.5px] font-bold text-slate-900">선택할 문헌 번호 입력:</label>
             <input
               type="text"
               value={numbersInput}
               onChange={(e) => setNumbersInput(e.target.value)}
               placeholder="예: 1, 3, 5-7"
-              className="flex-1 min-w-[200px] rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-mono text-slate-900"
+              className="flex-1 min-w-[220px] rounded-lg border border-emerald-300 bg-white px-4 py-2.5 text-[16px] font-mono text-slate-900"
             />
             <button
               type="button"
               disabled={selecting}
               onClick={() => void handleApplyNumbers()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-[15.5px] font-bold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
             >
-              {selecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckSquare className="h-3.5 w-3.5" />}
+              {selecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckSquare className="h-4 w-4" />}
               선택 번호 반영 ({selectedArticles.length}편 선택됨)
             </button>
           </div>
         </div>
       )}
 
-      {/* Results Table with 1..N numbering matching Excel */}
+      {/* Results Table — Abstract Translation Column occupies 57% of total width with 17.5px / 1.8 line-height */}
       {pm.articles.length > 0 ? (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          <table className="min-w-full divide-y divide-slate-200 text-xs">
-            <thead className="bg-slate-100 text-[11px] font-bold text-slate-700">
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
+          <table className="w-full min-w-[1180px] table-fixed divide-y divide-slate-200">
+            <colgroup>
+              <col className="w-[3.5%]" />
+              <col className="w-[3.5%]" />
+              <col className="w-[5.5%]" />
+              <col className="w-[18%]" />
+              <col className="w-[8%]" />
+              <col className="w-[57%]" />
+              <col className="w-[4.5%]" />
+            </colgroup>
+            <thead className="bg-slate-100 text-[14.5px] font-bold text-slate-800">
               <tr>
-                <th className="px-3 py-2 text-center w-12">선택</th>
-                <th className="px-2 py-2 text-center w-12">번호</th>
-                <th className="px-2 py-2 text-center w-16">연도</th>
-                <th className="px-3 py-2 text-left">논문명 (원문 / 한글) & 서지정보</th>
-                <th className="px-3 py-2 text-left w-28">연구유형</th>
-                <th className="px-3 py-2 text-left">초록 (한글 번역 / 원문)</th>
-                <th className="px-2 py-2 text-center w-16">링크</th>
+                <th className="px-2 py-3.5 text-center whitespace-nowrap">선택</th>
+                <th className="px-2 py-3.5 text-center whitespace-nowrap">번호</th>
+                <th className="px-2 py-3.5 text-center whitespace-nowrap">연도</th>
+                <th className="px-3.5 py-3.5 text-left">논문명 (원문 / 한글) · 서지정보</th>
+                <th className="px-2 py-3.5 text-center whitespace-nowrap">연구유형</th>
+                <th className="px-4 py-3.5 text-left">초록 (한글 번역 / 원문)</th>
+                <th className="px-2 py-3.5 text-center whitespace-nowrap">링크</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {pm.articles.map((art, idx) => {
                 const num = art.number ?? idx + 1;
+                const hasTranslation = Boolean(art.abstract_ko && art.abstract_ko.trim());
+                const hasOriginal = Boolean(art.abstract && art.abstract.trim());
                 return (
                   <tr
                     key={`${art.pmid}-${num}`}
-                    className={art.selected_for_mrr ? 'bg-emerald-50/60' : 'hover:bg-slate-50'}
+                    className={art.selected_for_mrr ? 'bg-emerald-50/55' : 'hover:bg-slate-50/70'}
                   >
-                    <td className="px-3 py-2 text-center align-top">
+                    <td className="px-2 py-4 text-center align-top">
                       <input
                         type="checkbox"
                         checked={art.selected_for_mrr}
                         onChange={() => toggleArticleNumber(num)}
-                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 cursor-pointer"
+                        className="mt-1 h-5 w-5 rounded border-slate-300 text-emerald-600 cursor-pointer"
                       />
                     </td>
-                    <td className="px-2 py-2 text-center align-top font-bold text-slate-800">{num}</td>
-                    <td className="px-2 py-2 text-center align-top text-slate-600">
+                    <td className="px-2 py-4 text-center align-top text-[16px] font-bold text-slate-900">
+                      {num}
+                    </td>
+                    <td className="px-2 py-4 text-center align-top text-[15px] font-medium text-slate-700 whitespace-nowrap">
                       {art.pub_year || '-'}
                       {art.pub_month ? `.${String(art.pub_month).padStart(2, '0')}` : ''}
                     </td>
-                    <td className="px-3 py-2 align-top max-w-sm">
-                      <div className="font-semibold text-slate-900 leading-snug">{art.title}</div>
+                    <td className="px-3.5 py-4 align-top break-words">
+                      <div className="text-[15.5px] font-bold text-slate-900 leading-snug">
+                        {art.title}
+                      </div>
                       {art.title_ko && (
-                        <div className="mt-0.5 text-[11px] font-medium text-indigo-800">{art.title_ko}</div>
+                        <div className="mt-1.5 text-[15px] font-semibold text-indigo-800 leading-snug">
+                          {art.title_ko}
+                        </div>
                       )}
-                      <div className="mt-1 text-[11px] text-slate-500">
+                      <div className="mt-2 text-[14px] leading-snug text-slate-600">
                         {art.citation || `${art.journal} ${art.pub_year}`}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="mt-1 text-[14px] text-slate-500">
                         {art.source || 'PubMed'} ID: {art.pmid}
                         {art.doi ? ` · DOI: ${art.doi}` : ''}
                       </div>
                     </td>
-                    <td className="px-3 py-2 align-top text-[11px] text-slate-700">
-                      {art.study_type || '-'}
+                    <td className="px-2 py-4 text-center align-top text-[14.5px] font-medium text-slate-800">
+                      {art.study_type ? (
+                        <span className="inline-block rounded-md bg-slate-100 px-2 py-1 text-[14px] font-semibold text-slate-700 break-keep">
+                          {art.study_type}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
                     </td>
-                    <td className="px-3 py-2 align-top max-w-md text-[11px] text-slate-700 whitespace-pre-line">
-                      <div className="max-h-32 overflow-y-auto pr-1">
-                        {art.abstract_ko || art.abstract || '(초록 없음)'}
+                    <td className="px-4 py-4 align-top">
+                      <div className="abstract-scroll max-h-[460px] overflow-y-auto rounded-xl border border-slate-200/90 bg-slate-50/75 px-4 py-3.5">
+                        <div className="text-[17.5px] leading-[1.8] text-slate-900 whitespace-pre-line break-words">
+                          {hasTranslation
+                            ? art.abstract_ko
+                            : hasOriginal
+                              ? art.abstract
+                              : '(초록 없음)'}
+                        </div>
+                        {hasTranslation && hasOriginal && (
+                          <details className="mt-3.5 border-t border-slate-200 pt-2.5">
+                            <summary className="cursor-pointer select-none text-[14.5px] font-semibold text-slate-600 hover:text-slate-900">
+                              원문 초록 펼치기
+                            </summary>
+                            <div className="mt-2 text-[16.5px] leading-[1.75] text-slate-700 whitespace-pre-line break-words">
+                              {art.abstract}
+                            </div>
+                          </details>
+                        )}
                       </div>
                     </td>
-                    <td className="px-2 py-2 text-center align-top">
+                    <td className="px-1.5 py-4 text-center align-top">
                       {art.pubmed_url && (
                         <a
                           href={art.pubmed_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 text-blue-600 hover:underline"
+                          className="inline-flex items-center justify-center gap-0.5 rounded-lg px-1.5 py-1 text-[14.5px] font-semibold text-blue-700 hover:bg-blue-50 hover:underline whitespace-nowrap"
                         >
-                          보기 <ExternalLink className="h-3 w-3" />
+                          보기 <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         </a>
                       )}
                     </td>
@@ -453,9 +491,9 @@ export const Literature4MRRSection: React.FC<Props> = ({
           </table>
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center text-[16px] text-slate-600">
           아직 문헌 검색을 실행하지 않았거나 결과가 0건입니다. 위에서 의심약물명과 이상사례명을 확인하고{' '}
-          <strong>[문헌검색기4MRR 실행]</strong>을 눌러 주세요.
+          <strong className="text-slate-900">[문헌검색기4MRR 실행]</strong>을 눌러 주세요.
         </div>
       )}
     </div>

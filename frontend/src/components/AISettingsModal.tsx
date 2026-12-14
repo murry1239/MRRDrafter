@@ -172,7 +172,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -225,7 +225,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-900">{opt.name}</span>
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            className={`rounded-full px-2 py-0.5 text-[14px] font-semibold ${
                               opt.id === 'gemini'
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : opt.id === 'mock'
@@ -236,7 +236,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                             {opt.badge}
                           </span>
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                        <div className="mt-1.5 flex items-center justify-between text-[14px]">
                           <span className="text-slate-500 truncate">{opt.selected_model}</span>
                           {opt.id !== 'mock' && (
                             <span
@@ -266,24 +266,24 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                         href={currentOpt.key_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[14px] font-semibold text-white hover:bg-blue-700"
                       >
                         {currentOpt.key_url_label}
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-600">{currentOpt.help_text}</p>
+                  <p className="text-[14px] text-slate-600">{currentOpt.help_text}</p>
 
                   {currentOpt.id !== 'mock' && (
                     <>
                       <div>
                         <div className="mb-1 flex items-center justify-between">
-                          <label className="text-[11px] font-semibold text-slate-700">
+                          <label className="text-[14px] font-semibold text-slate-700">
                             API 키 입력 ({currentOpt.name})
                           </label>
                           {currentOpt.has_key && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                            <span className="inline-flex items-center gap-1 text-[14px] font-semibold text-emerald-700">
                               <CheckCircle2 className="h-3 w-3" />
                               저장된 키: {currentOpt.key_preview} ({currentOpt.key_source === 'ui' ? 'UI 저장' : '.env'})
                             </span>
@@ -328,7 +328,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                       {/* Model Picker + Fetch Live Models */}
                       <div className="grid gap-2.5 sm:grid-cols-3">
                         <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                          <label className="mb-1 block text-[14px] font-semibold text-slate-700">
                             사용할 모델 선택
                           </label>
                           <select
@@ -369,7 +369,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
 
                       {modelSelect === CUSTOM_MODEL && (
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                          <label className="mb-1 block text-[14px] font-semibold text-slate-700">
                             직접 모델명 입력
                           </label>
                           <input
@@ -387,7 +387,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
 
               {/* Quick All-3 API Key Issuance Links */}
               <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                <div className="mb-2 text-[11px] font-bold text-slate-700">
+                <div className="mb-2 text-[14px] font-bold text-slate-700">
                   API 키 발급 바로가기 (Gemini · Claude · ChatGPT)
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -395,7 +395,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                     href="https://aistudio.google.com/api-keys"
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[14px] font-semibold text-emerald-800 hover:bg-emerald-100"
                   >
                     🆓 Gemini (Google AI Studio) <ExternalLink className="h-3 w-3" />
                   </a>
@@ -403,7 +403,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                     href="https://console.anthropic.com/settings/keys"
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[14px] font-semibold text-amber-900 hover:bg-amber-100"
                   >
                     💳 Claude (Anthropic Console) <ExternalLink className="h-3 w-3" />
                   </a>
@@ -411,7 +411,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                     href="https://platform.openai.com/api-keys"
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[14px] font-semibold text-indigo-800 hover:bg-indigo-100"
                   >
                     💳 ChatGPT (OpenAI Platform) <ExternalLink className="h-3 w-3" />
                   </a>

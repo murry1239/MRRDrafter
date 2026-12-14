@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  FileOutput,
-  BookOpen,
   Pill,
   Activity,
   UserCheck,
@@ -249,7 +247,11 @@ export default function App() {
 
   const handleDeleteCase = async (target: CaseRecord) => {
     const label = target.source_document.batch_label || target.case_id;
-    if (!window.confirm(`케이스 [${label}]을(를) 삭제하시겠습니까?\n(로컬에 저장된 케이스 JSON 및 업로드 원본 파일도 함께 삭제됩니다.)`)) {
+    if (
+      !window.confirm(
+        `케이스 [${label}]을(를) 삭제하시겠습니까?\n(로컬에 저장된 케이스 JSON 및 업로드 원본 파일도 함께 삭제됩니다.)`,
+      )
+    ) {
       return;
     }
     try {
@@ -299,132 +301,136 @@ export default function App() {
   };
 
   const parseSubTabs: { key: ParseSubTab; label: string; icon: React.ReactNode }[] = [
-    { key: 'patient', label: '기본 / 보고자 / 환자', icon: <UserCheck className="h-3.5 w-3.5" /> },
-    { key: 'drugs', label: '의심·병용약물 (G.k)', icon: <Pill className="h-3.5 w-3.5" /> },
-    { key: 'events', label: '이상사례 · MedDRA · 검사', icon: <Activity className="h-3.5 w-3.5" /> },
-    { key: 'narrative', label: 'EN / KO Narrative', icon: <AlignLeft className="h-3.5 w-3.5" /> },
-    { key: 'json', label: 'Pydantic JSON 원문', icon: <Braces className="h-3.5 w-3.5" /> },
+    { key: 'patient', label: '기본 / 보고자 / 환자', icon: <UserCheck className="h-4 w-4" /> },
+    { key: 'drugs', label: '의심·병용약물 (G.k)', icon: <Pill className="h-4 w-4" /> },
+    { key: 'events', label: '이상사례 · MedDRA · 검사', icon: <Activity className="h-4 w-4" /> },
+    { key: 'narrative', label: 'EN / KO Narrative', icon: <AlignLeft className="h-4 w-4" /> },
+    { key: 'json', label: 'Pydantic JSON 원문', icon: <Braces className="h-4 w-4" /> },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-screen bg-slate-50 pb-20 text-[16.5px] leading-relaxed text-slate-900">
       {/* Sticky Unified Top Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs shadow-2xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-white">
-              MR
+        <div className="mx-auto max-w-[1600px] px-5 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-[15px] font-extrabold text-white">
+                MR
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[19px] font-extrabold text-slate-900 leading-tight">
+                    MRRDrafter 0.2
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-3 py-0.5 text-[14px] font-bold text-emerald-800 ring-1 ring-emerald-200">
+                    🔒 100% Zero-AI · Zero-PII 로컬 파싱
+                  </span>
+                </div>
+                <div className="mt-0.5 truncate text-[14.5px] text-slate-600">
+                  {activeCase
+                    ? `${activeCase.case_id} · ${activeCase.source_document.batch_label || activeCase.source_document.filename}`
+                    : '단일 화면 1~6단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
+                </div>
+              </div>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-slate-900 leading-tight">MRRDrafter 0.2</span>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
-                  🔒 100% Zero-AI · Zero-PII 로컬 파싱
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {activeCase
-                  ? `${activeCase.case_id} · ${activeCase.source_document.batch_label || activeCase.source_document.filename}`
-                  : '단일 화면 1~6단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
-              </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAiSettingsOpen(true)}
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-[14.5px] font-semibold transition cursor-pointer ${
+                  systemStatus?.has_active_api_key
+                    ? 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100'
+                    : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100'
+                }`}
+                title="문헌검색기4MRR AI 번역 전용 설정"
+              >
+                <Settings className="h-4 w-4" />
+                {systemStatus?.has_active_api_key
+                  ? `문헌 AI: ${systemStatus.configured_llm_provider}`
+                  : '문헌검색기 AI 설정'}
+              </button>
+
+              {activeCase && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <FileText className="h-4 w-4 text-blue-600" />
+                    원문 대조
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSave()}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[15px] font-bold text-white transition cursor-pointer ${
+                      dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-800 hover:bg-slate-900'
+                    } disabled:opacity-50`}
+                  >
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    {dirty ? '수정사항 저장*' : '저장됨'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Step Jump Pills */}
-          <nav className="hidden xl:flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-[11px] font-semibold text-slate-600">
+          {/* Step Jump Bar — Clean second row so enlarged 14.5px pills never crowd or clip */}
+          <nav className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 text-[14.5px] font-semibold text-slate-700">
             <button
               type="button"
               onClick={() => scrollToStep('step-1')}
-              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+              className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-slate-950 cursor-pointer"
             >
               1. 업로드
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-3')}
-              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+              className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-slate-950 cursor-pointer"
             >
               2·3. 로컬 JSON
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-4')}
-              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-slate-900"
+              className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-blue-800 cursor-pointer"
             >
               4. E2B XML
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-5')}
-              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-indigo-700"
+              className="rounded-lg bg-indigo-50 px-3 py-1.5 text-indigo-800 hover:bg-indigo-100 cursor-pointer"
             >
               5. 문헌검색기4MRR
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-6')}
-              className="rounded-md px-2.5 py-1 hover:bg-white hover:text-emerald-700"
+              className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
             >
               6. 인과성·예측성
             </button>
           </nav>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setAiSettingsOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
-                systemStatus?.has_active_api_key
-                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100'
-                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
-              }`}
-              title="문헌검색기4MRR AI 번역 전용 설정"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              {systemStatus?.has_active_api_key
-                ? `문헌 AI: ${systemStatus.configured_llm_provider}`
-                : '문헌검색기 AI 설정'}
-            </button>
-
-            {activeCase && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <FileText className="h-3.5 w-3.5 text-blue-600" />
-                  원문 대조
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSave()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition ${
-                    dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-800 hover:bg-slate-900'
-                  } disabled:opacity-50`}
-                >
-                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                  {dirty ? '수정사항 저장*' : '저장됨'}
-                </button>
-              </>
-            )}
-          </div>
         </div>
       </header>
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50">
+        <div className="fixed bottom-6 right-6 z-50">
           <div
-            className={`flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-semibold shadow-lg ${
+            className={`flex items-center gap-2.5 rounded-xl px-5 py-3.5 text-[15.5px] font-semibold shadow-xl ${
               toast.type === 'success' ? 'bg-emerald-900 text-white' : 'bg-rose-900 text-white'
             }`}
           >
             {toast.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+              <CheckCircle2 className="h-5 w-5 text-emerald-300" />
             ) : (
-              <AlertCircle className="h-4 w-4 text-rose-300" />
+              <AlertCircle className="h-5 w-5 text-rose-300" />
             )}
             <span>{toast.text}</span>
           </div>
@@ -432,23 +438,23 @@ export default function App() {
       )}
 
       {/* Single-Screen Vertical 1~6 Workspace */}
-      <main className="mx-auto max-w-7xl px-4 py-5 space-y-6">
+      <main className="mx-auto max-w-[1600px] px-5 py-6 space-y-7">
         {/* ================= STEP 1: PDF (Default) + Multi-SAE Excel Upload ================= */}
         <section
           id="step-1"
-          className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+          className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[15px] font-bold text-white">
                   1
                 </span>
-                <h2 className="text-base font-bold text-slate-900">
+                <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
                   SAE Report 입력 파일 업로드 (PDF 기본 · 다건 Excel 지원)
                 </h2>
               </div>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1.5 text-[15.5px] text-slate-600">
                 모든 과제에서 제공되는 <strong>PDF 분석이 기본</strong>이며, CDMS 다건 SAE 데이터셋 Excel(<code>.xlsx</code>)도 지원합니다.
                 업로드 즉시 <strong>100% 로컬 Python(pdfplumber / openpyxl + Pydantic)</strong>으로 외부 전송 없이 JSON 변환됩니다.
               </p>
@@ -457,25 +463,25 @@ export default function App() {
               type="button"
               disabled={busy}
               onClick={() => void handleRunTestMode()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
             >
-              <Play className="h-3.5 w-3.5 text-blue-600" />
+              <Play className="h-4 w-4 text-blue-600" />
               샘플 PDF 테스트 모드
             </button>
           </div>
 
           {busy && (
-            <div className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-900">
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+            <div className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-[15.5px] font-semibold text-blue-950">
+              <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
               <span>{busyMessage}</span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* PDF Upload (Primary/Default) */}
             <div
               onClick={() => !busy && pdfInputRef.current?.click()}
-              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-4 transition hover:border-blue-500 hover:bg-blue-50"
+              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-5 transition hover:border-blue-500 hover:bg-blue-50"
             >
               <input
                 ref={pdfInputRef}
@@ -488,15 +494,15 @@ export default function App() {
                   e.target.value = '';
                 }}
               />
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
-                <Upload className="h-5 w-5" />
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                <Upload className="h-6 w-6" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <div className="flex flex-wrap items-center gap-2 text-[17px] font-bold text-slate-900">
                   SAE Report PDF 업로드
-                  <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">기본</span>
+                  <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[14px] font-bold text-white">기본</span>
                 </div>
-                <div className="mt-0.5 text-xs text-slate-600">
+                <div className="mt-1 text-[15px] text-slate-600">
                   단건 CDMS SAE PDF → pdfplumber + 취소선/삭제행 자동 제외 → Pydantic JSON
                 </div>
               </div>
@@ -505,7 +511,7 @@ export default function App() {
             {/* Excel Multi-SAE Upload */}
             <div
               onClick={() => !busy && excelInputRef.current?.click()}
-              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 transition hover:border-emerald-500 hover:bg-emerald-50"
+              className="flex cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-5 transition hover:border-emerald-500 hover:bg-emerald-50"
             >
               <input
                 ref={excelInputRef}
@@ -518,43 +524,43 @@ export default function App() {
                   e.target.value = '';
                 }}
               />
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                <FileSpreadsheet className="h-5 w-5" />
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <FileSpreadsheet className="h-6 w-6" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <div className="flex flex-wrap items-center gap-2 text-[17px] font-bold text-slate-900">
                   CDMS SAE Excel 데이터셋 업로드
-                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                  <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[14px] font-bold text-emerald-800">
                     다건 SAE 일괄 파싱
                   </span>
                 </div>
-                <div className="mt-0.5 text-xs text-slate-600">
+                <div className="mt-1 text-[15px] text-slate-600">
                   SAE_PI/RI/SI/AE/IP/CM/LB/MH/NC 시트 기준 · 여러 SAE 케이스를 한 번에 로컬 JSON 변환
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Loaded Cases Selector (Ideal for switching between multi-SAE Excel rows & PDFs on ONE screen) */}
+          {/* Loaded Cases Selector (with per-case X delete & bulk Delete All) */}
           {recentCases.length > 0 && (
-            <div className="border-t border-slate-100 pt-3">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700">
-                <div className="flex items-center gap-2">
+            <div className="border-t border-slate-200 pt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[15.5px] font-bold text-slate-800">
+                <div className="flex flex-wrap items-center gap-2">
                   <span>작업 중인 SAE 케이스 선택 ({recentCases.length}건)</span>
-                  <span className="text-[11px] font-normal text-slate-500">
+                  <span className="text-[14.5px] font-normal text-slate-500">
                     · 케이스 클릭으로 전환, × 버튼으로 개별 삭제
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleDeleteAllCases()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-[14.5px] font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" />
                   전체 삭제 ({recentCases.length}건)
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
+              <div className="abstract-scroll flex flex-wrap gap-2.5 max-h-48 overflow-y-auto pr-1">
                 {recentCases.map((c) => {
                   const isActive = activeCase?.case_id === c.case_id;
                   const rx = c.e2b.reactions[0];
@@ -562,19 +568,19 @@ export default function App() {
                   return (
                     <div
                       key={c.case_id}
-                      className={`inline-flex items-center rounded-lg border text-xs transition ${
+                      className={`inline-flex items-center rounded-xl border text-[15px] transition ${
                         isActive
                           ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => void openCase(c)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-left cursor-pointer"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 text-left cursor-pointer"
                       >
                         <span
-                          className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                          className={`rounded-md px-2 py-0.5 text-[14px] font-bold uppercase ${
                             isExcel
                               ? isActive
                                 ? 'bg-emerald-500 text-white'
@@ -591,20 +597,20 @@ export default function App() {
                             `${c.e2b.study.subject_id || c.case_id} · ${rx?.term_en || rx?.e_i_1_1a_verbatim_term || c.source_document.filename}`}
                         </span>
                         {c.review_metadata.approved_for_export && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteCase(c)}
                         title="이 케이스 삭제"
-                        className={`mr-1 rounded p-1 transition cursor-pointer ${
+                        className={`mr-1.5 rounded-lg p-1.5 transition cursor-pointer ${
                           isActive
                             ? 'text-slate-300 hover:bg-slate-700 hover:text-rose-300'
                             : 'text-slate-400 hover:bg-rose-100 hover:text-rose-700'
                         }`}
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                   );
@@ -615,28 +621,29 @@ export default function App() {
         </section>
 
         {!activeCase ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-            위 <strong>Step 1</strong>에서 SAE PDF 또는 Excel 파일을 업로드하거나 <strong>샘플 PDF 테스트 모드</strong>를 실행하면,
-            이 화면 아래에 <strong>Step 2~6 전체 작업 영역</strong>이 바로 펼쳐집니다.
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-[17px] text-slate-600">
+            위 <strong className="text-slate-900">Step 1</strong>에서 SAE PDF 또는 Excel 파일을 업로드하거나{' '}
+            <strong className="text-slate-900">샘플 PDF 테스트 모드</strong>를 실행하면,
+            이 화면 아래에 <strong className="text-slate-900">Step 2~6 전체 작업 영역</strong>이 바로 펼쳐집니다.
           </div>
         ) : (
           <>
             {/* ================= STEP 2 & 3: Zero-AI Local JSON Parsing & Review ================= */}
             <section
               id="step-3"
-              className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+              className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[15px] font-bold text-white">
                       3
                     </span>
-                    <h2 className="text-base font-bold text-slate-900">
+                    <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
                       100% Zero-AI · Zero-PII 로컬 파싱 결과 (Pydantic JSON 검토 및 수정)
                     </h2>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1.5 text-[15px] text-slate-600">
                     파싱 엔진: <code>{activeCase.source_document.llm_model_used || 'python-pdfplumber-pydantic'}</code> ·
                     외부 AI API 호출 없음 (환자 개인정보 100% 로컬 처리)
                   </p>
@@ -644,9 +651,9 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <a
                     href={api.caseJsonUrl(activeCase.case_id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50"
                   >
-                    <Braces className="h-3.5 w-3.5 text-slate-600" />
+                    <Braces className="h-4 w-4 text-slate-600" />
                     JSON 다운로드
                   </a>
                 </div>
@@ -655,16 +662,16 @@ export default function App() {
               <IcsrValidityBanner caseRecord={activeCase} />
 
               {/* Compact Sub-Tabs for Structured E2B JSON */}
-              <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
+              <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
                 {parseSubTabs.map((t) => (
                   <button
                     key={t.key}
                     type="button"
                     onClick={() => setParseTab(t.key)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-[15.5px] font-semibold transition cursor-pointer ${
                       parseTab === t.key
                         ? 'bg-slate-900 text-white'
-                        : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                        : 'bg-slate-50 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     {t.icon}
@@ -692,8 +699,8 @@ export default function App() {
                   />
                 )}
                 {parseTab === 'json' && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-xs text-emerald-300 overflow-x-auto max-h-[460px] overflow-y-auto">
-                    <pre className="font-mono text-[11px] leading-relaxed">
+                  <div className="abstract-scroll rounded-xl border border-slate-200 bg-slate-950 p-5 text-emerald-300 overflow-x-auto max-h-[520px] overflow-y-auto">
+                    <pre className="font-mono text-[14.5px] leading-relaxed">
                       {JSON.stringify(activeCase.e2b, null, 2)}
                     </pre>
                   </div>
@@ -704,52 +711,52 @@ export default function App() {
             {/* ================= STEP 4: JSON -> E2B(R3) XML ================= */}
             <section
               id="step-4"
-              className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4"
+              className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[15px] font-bold text-white">
                       4
                     </span>
-                    <h2 className="text-base font-bold text-slate-900">
+                    <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
                       JSON → ICH E2B(R3) XML 검증 및 작성
                     </h2>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1.5 text-[15px] text-slate-600">
                     Step 3에서 확정된 Pydantic JSON으로부터 HL7 v3 ICSR (<code>MCCI_IN200100UV01</code> / <code>PORR_IN049016UV</code>) XML을 100% 로컬로 생성합니다.
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => void refreshValidation(activeCase.case_id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <RefreshCw className="h-4 w-4" />
                     재검증
                   </button>
                   <button
                     type="button"
                     disabled={loadingXml}
                     onClick={() => void handleToggleXmlPreview()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-4 py-2.5 text-[15px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
                   >
                     {loadingXml ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : xmlPreview !== null ? (
-                      <EyeOff className="h-3.5 w-3.5" />
+                      <EyeOff className="h-4 w-4" />
                     ) : (
-                      <Eye className="h-3.5 w-3.5" />
+                      <Eye className="h-4 w-4" />
                     )}
                     {xmlPreview !== null ? 'XML 미리보기 닫기' : 'XML 미리보기'}
                   </button>
                   <a
                     href={api.e2bXmlUrl(activeCase.case_id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-[15.5px] font-bold text-white hover:bg-blue-800"
                   >
-                    <FileCode2 className="h-4 w-4" />
+                    <FileCode2 className="h-5 w-5" />
                     E2B(R3) XML 다운로드
                   </a>
                 </div>
@@ -757,20 +764,20 @@ export default function App() {
 
               {validation && (
                 <div
-                  className={`rounded-xl border px-4 py-3 text-xs ${
+                  className={`rounded-xl border px-5 py-4 text-[15.5px] ${
                     validation.is_valid_for_e2b
-                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
-                      : 'border-rose-200 bg-rose-50 text-rose-900'
+                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-950'
+                      : 'border-rose-200 bg-rose-50 text-rose-950'
                   }`}
                 >
                   <div className="flex items-center gap-2 font-bold">
-                    <ShieldCheck className="h-4 w-4" />
+                    <ShieldCheck className="h-5 w-5" />
                     {validation.is_valid_for_e2b
                       ? `E2B(R3) 필수 구조 검증 통과 (오류 0건 · 참고/경고 ${validation.warning_count}건)`
                       : `E2B(R3) 오류 ${validation.error_count}건 · 경고 ${validation.warning_count}건`}
                   </div>
                   {validation.issues.length > 0 && (
-                    <ul className="mt-2 space-y-1 text-[11px]">
+                    <ul className="mt-2.5 space-y-1.5 text-[14.5px]">
                       {validation.issues.map((iss, i) => (
                         <li key={i}>
                           <span className="font-mono font-semibold">[{iss.code}]</span> {iss.message}
@@ -782,8 +789,8 @@ export default function App() {
               )}
 
               {xmlPreview !== null && (
-                <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-xs text-sky-200 overflow-x-auto max-h-[400px] overflow-y-auto">
-                  <pre className="font-mono text-[11px] leading-relaxed">{xmlPreview}</pre>
+                <div className="abstract-scroll rounded-xl border border-slate-200 bg-slate-950 p-5 text-sky-200 overflow-x-auto max-h-[480px] overflow-y-auto">
+                  <pre className="font-mono text-[14.5px] leading-relaxed">{xmlPreview}</pre>
                 </div>
               )}
             </section>
@@ -791,22 +798,22 @@ export default function App() {
             {/* ================= STEP 5: 문헌검색기4MRR (ONLY AI) + Excel + Number Selection ================= */}
             <section
               id="step-5"
-              className="scroll-mt-20 rounded-2xl border border-indigo-200 bg-white p-5 shadow-2xs space-y-4"
+              className="scroll-mt-32 rounded-2xl border border-indigo-200 bg-white p-6 shadow-2xs space-y-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[15px] font-bold text-white">
                       5
                     </span>
-                    <h2 className="text-base font-bold text-slate-900">
+                    <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
                       문헌검색기4MRR ([의심약물명 + 이상사례명]) · Excel 검토 및 선택 번호 입력
                     </h2>
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                    <span className="rounded-full bg-indigo-100 px-3 py-0.5 text-[14px] font-bold text-indigo-800">
                       유일한 AI 사용 단계
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1.5 text-[15px] text-slate-600">
                     LTR-ID(<code>문헌검색기4MRR</code> 브랜치)와 동일한 방식으로 문헌을 검색·번역하고 Excel로 출력합니다.
                     엑셀 검토 후 채택할 문헌의 <strong>번호(n개)</strong>를 입력해 주세요.
                   </p>
@@ -825,18 +832,18 @@ export default function App() {
             {/* ================= STEP 6: User Causality & Expectedness Judgment + Final Exports ================= */}
             <section
               id="step-6"
-              className="scroll-mt-20 rounded-2xl border border-emerald-200 bg-white p-5 shadow-2xs space-y-4"
+              className="scroll-mt-32 rounded-2xl border border-emerald-200 bg-white p-6 shadow-2xs space-y-5"
             >
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 text-xs font-bold text-white">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[15px] font-bold text-white">
                     6
                   </span>
-                  <h2 className="text-base font-bold text-slate-900">
+                  <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
                     인과성 평가 · 예측성 평가 (사용자 직접 작성) 및 최종 MRR / XML 출력
                   </h2>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1.5 text-[15px] text-slate-600">
                   Step 1~5의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 의학적 인과성과 예측성을 직접 판단하여 작성합니다.
                 </p>
               </div>
