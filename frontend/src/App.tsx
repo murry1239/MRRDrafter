@@ -22,6 +22,9 @@ import {
   Trash2,
   X,
   Database,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { api } from './api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
@@ -44,6 +47,7 @@ export default function App() {
   const [activeCase, setActiveCase] = useState<CaseRecord | null>(null);
   const [dirty, setDirty] = useState(false);
   const [parseTab, setParseTab] = useState<ParseSubTab>('patient');
+  const [canvasExpanded, setCanvasExpanded] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [meddraLookupOpen, setMeddraLookupOpen] = useState(false);
@@ -59,6 +63,7 @@ export default function App() {
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -303,13 +308,53 @@ export default function App() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const parseSubTabs: { key: ParseSubTab; label: string; icon: React.ReactNode }[] = [
-    { key: 'patient', label: '기본 / 보고자 / 환자', icon: <UserCheck className="h-4 w-4" /> },
-    { key: 'drugs', label: '의심·병용약물 (G.k)', icon: <Pill className="h-4 w-4" /> },
-    { key: 'events', label: '이상사례 · MedDRA · 검사', icon: <Activity className="h-4 w-4" /> },
-    { key: 'narrative', label: 'EN / KO Narrative', icon: <AlignLeft className="h-4 w-4" /> },
-    { key: 'json', label: 'Pydantic JSON 원문', icon: <Braces className="h-4 w-4" /> },
+  const parseSubTabs: {
+    key: ParseSubTab;
+    label: string;
+    badge?: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      key: 'patient',
+      label: '기본 / 보고자 / 환자',
+      badge: activeCase ? `병력 ${activeCase.e2b.patient.d_7_1_r_medical_history.length}` : undefined,
+      icon: <UserCheck className="h-4 w-4 shrink-0" />,
+    },
+    {
+      key: 'drugs',
+      label: '의심·병용약물 (G.k)',
+      badge: activeCase ? `${activeCase.e2b.drugs.length}건` : undefined,
+      icon: <Pill className="h-4 w-4 shrink-0" />,
+    },
+    {
+      key: 'events',
+      label: '이상사례 · MedDRA · 검사',
+      badge: activeCase
+        ? `AE ${activeCase.e2b.reactions.length} · 검사 ${activeCase.e2b.tests_and_procedures.length}`
+        : undefined,
+      icon: <Activity className="h-4 w-4 shrink-0" />,
+    },
+    {
+      key: 'narrative',
+      label: 'EN / KO Narrative',
+      badge: 'Ollama',
+      icon: <AlignLeft className="h-4 w-4 shrink-0" />,
+    },
+    {
+      key: 'json',
+      label: 'Pydantic JSON 원문',
+      badge: 'JSON',
+      icon: <Braces className="h-4 w-4 shrink-0" />,
+    },
   ];
+
+  const handleSelectParseTab = (nextKey: ParseSubTab) => {
+    setParseTab(nextKey);
+    canvasScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const activeParseTabIndex = parseSubTabs.findIndex((t) => t.key === parseTab);
+  const activeParseTabMeta = parseSubTabs[activeParseTabIndex] || parseSubTabs[0];
 
   return (
     <div className="min-h-screen bg-slate-50 pb-20 text-[16.5px] leading-relaxed text-slate-900">
@@ -683,57 +728,178 @@ export default function App() {
 
               <IcsrValidityBanner caseRecord={activeCase} />
 
-              {/* Compact Sub-Tabs for Structured E2B JSON */}
-              <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-                {parseSubTabs.map((t) => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => setParseTab(t.key)}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-[15.5px] font-semibold transition cursor-pointer ${
-                      parseTab === t.key
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-50 text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+              {/* Left-Pinned 5-Tab Navigation + Connected Compact Scrollable Canvas */}
+              <div className="flex flex-col lg:flex-row items-stretch">
+                {/* Left Fixed / Sticky Vertical Tab Rail */}
+                <aside
+                  aria-label="파싱 항목 탐색"
+                  className="lg:w-[272px] shrink-0 lg:sticky lg:top-[132px] lg:self-start flex flex-row lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 z-10"
+                >
+                  {parseSubTabs.map((t, idx) => {
+                    const isActive = parseTab === t.key;
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => handleSelectParseTab(t.key)}
+                        className={`group relative flex items-center justify-between gap-2 text-left transition cursor-pointer shrink-0 lg:shrink px-3.5 py-3 text-[14.5px] ${
+                          isActive
+                            ? 'bg-white text-slate-950 font-bold border-2 border-slate-900 rounded-xl lg:rounded-l-xl lg:rounded-r-none lg:border-r-0 lg:-mr-[2px] shadow-2xs'
+                            : 'bg-slate-100/85 text-slate-700 font-semibold border border-slate-200 rounded-xl lg:mr-2 hover:bg-slate-200/75 hover:text-slate-950'
+                        }`}
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="hidden lg:block absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-600"
+                          />
+                        )}
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[12px] font-bold ${
+                              isActive
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <span className={isActive ? 'text-blue-700' : 'text-slate-500'}>
+                            {t.icon}
+                          </span>
+                          <span className="truncate">{t.label}</span>
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {t.badge && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${
+                                isActive
+                                  ? 'bg-blue-50 text-blue-800 ring-1 ring-blue-200'
+                                  : 'bg-white/90 text-slate-600 ring-1 ring-slate-200/80'
+                              }`}
+                            >
+                              {t.badge}
+                            </span>
+                          )}
+                          {isActive && (
+                            <ChevronRight className="hidden lg:block h-4 w-4 text-slate-900 shrink-0" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Quick Prev / Next Item Controls pinned inside Left Rail */}
+                  <div className="hidden lg:flex items-center gap-1.5 pt-2 mr-2">
+                    <button
+                      type="button"
+                      disabled={activeParseTabIndex <= 0}
+                      onClick={() =>
+                        activeParseTabIndex > 0 &&
+                        handleSelectParseTab(parseSubTabs[activeParseTabIndex - 1].key)
+                      }
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                    >
+                      ← 이전 항목
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeParseTabIndex >= parseSubTabs.length - 1}
+                      onClick={() =>
+                        activeParseTabIndex < parseSubTabs.length - 1 &&
+                        handleSelectParseTab(parseSubTabs[activeParseTabIndex + 1].key)
+                      }
+                      className="flex-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[13px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      다음 항목 →
+                    </button>
+                  </div>
+                </aside>
+
+                {/* Right Connected Compact Canvas */}
+                <div className="flex-1 min-w-0 rounded-2xl lg:rounded-tl-none border-2 border-slate-900 bg-white shadow-xs flex flex-col overflow-hidden">
+                  {/* Compact Canvas Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-blue-700">{activeParseTabMeta.icon}</span>
+                      <span className="text-[15.5px] font-bold text-slate-900 truncate">
+                        {activeParseTabMeta.label}
+                      </span>
+                      {activeParseTabMeta.badge && (
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[12.5px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                          {activeParseTabMeta.badge}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCanvasExpanded((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[13px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        title={
+                          canvasExpanded
+                            ? '캔버스 높이를 고정(스크롤) 모드로 축소합니다.'
+                            : '캔버스 내부 스크롤을 해제해 전체 내용을 펼칩니다.'
+                        }
+                      >
+                        {canvasExpanded ? (
+                          <>
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            컴팩트 캔버스
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            전체 펼치기
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scrollable Connected Canvas Body */}
+                  <div
+                    ref={canvasScrollRef}
+                    className={`p-4 sm:p-5 bg-white ${
+                      canvasExpanded
+                        ? 'overflow-visible'
+                        : 'abstract-scroll h-[620px] max-h-[68vh] overflow-y-auto'
                     }`}
                   >
-                    {t.icon}
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              <div>
-                {parseTab === 'patient' && (
-                  <CasePatientTab caseRecord={activeCase} onChange={handleCaseChange} />
-                )}
-                {parseTab === 'drugs' && (
-                  <DrugsTab caseRecord={activeCase} onChange={handleCaseChange} />
-                )}
-                {parseTab === 'events' && (
-                  <EventsLabsTab caseRecord={activeCase} onChange={handleCaseChange} />
-                )}
-                {parseTab === 'narrative' && (
-                  <NarrativeTab
-                    caseRecord={activeCase}
-                    dirty={dirty}
-                    regenerating={regeneratingNarr}
-                    onChange={handleCaseChange}
-                    onCaseSynced={(saved) => {
-                      handleCaseSyncedFromServer(saved);
-                      void refreshValidation(saved.case_id);
-                    }}
-                    onSaveCaseIfDirty={handleSave}
-                    onRegenerate={handleRegenerateNarratives}
-                    onToast={showToast}
-                  />
-                )}
-                {parseTab === 'json' && (
-                  <div className="abstract-scroll rounded-xl border border-slate-200 bg-slate-950 p-5 text-emerald-300 overflow-x-auto max-h-[520px] overflow-y-auto">
-                    <pre className="font-mono text-[14.5px] leading-relaxed">
-                      {JSON.stringify(activeCase.e2b, null, 2)}
-                    </pre>
+                    {parseTab === 'patient' && (
+                      <CasePatientTab caseRecord={activeCase} onChange={handleCaseChange} />
+                    )}
+                    {parseTab === 'drugs' && (
+                      <DrugsTab caseRecord={activeCase} onChange={handleCaseChange} />
+                    )}
+                    {parseTab === 'events' && (
+                      <EventsLabsTab caseRecord={activeCase} onChange={handleCaseChange} />
+                    )}
+                    {parseTab === 'narrative' && (
+                      <NarrativeTab
+                        caseRecord={activeCase}
+                        dirty={dirty}
+                        regenerating={regeneratingNarr}
+                        onChange={handleCaseChange}
+                        onCaseSynced={(saved) => {
+                          handleCaseSyncedFromServer(saved);
+                          void refreshValidation(saved.case_id);
+                        }}
+                        onSaveCaseIfDirty={handleSave}
+                        onRegenerate={handleRegenerateNarratives}
+                        onToast={showToast}
+                      />
+                    )}
+                    {parseTab === 'json' && (
+                      <div className="abstract-scroll rounded-xl border border-slate-200 bg-slate-950 p-5 text-emerald-300 overflow-x-auto max-h-[540px] overflow-y-auto">
+                        <pre className="font-mono text-[14px] leading-relaxed">
+                          {JSON.stringify(activeCase.e2b, null, 2)}
+                        </pre>
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
             </section>
 
