@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     consensus_api_key: str = Field(default="", alias="CONSENSUS_API_KEY")
 
     # Server & storage
-    backend_host: str = Field(default="0.0.0.0", alias="BACKEND_HOST")
+    backend_host: str = Field(default="127.0.0.1", alias="BACKEND_HOST")
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173",

@@ -29,6 +29,7 @@ from openpyxl.utils import get_column_letter
 
 from app.schemas.assessment import PubMedArticle, PubMedSearchResult
 from app.schemas.case import CaseRecord
+from app.services.egress_guard import log_egress, validate_search_terms
 from app.services.llm.base import BaseLLMProvider
 
 
@@ -709,10 +710,12 @@ async def translate_articles_with_ai(
             {"id": a.pmid, "title": a.title, "abstract": a.abstract, "keywords": a.keywords}
             for a in batch
         ]
+        body = json.dumps(payload, ensure_ascii=False)
+        log_egress(f"{llm.provider_name}/{llm.model_name}", "lit_4mrr_translate", items=len(batch), chars=len(body))
         try:
             raw = await llm.generate_json(
                 sys_prompt,
-                json.dumps(payload, ensure_ascii=False),
+                body,
                 task_name="lit_4mrr_translate",
             )
             items = raw.get("items") if isinstance(raw, dict) else None
@@ -774,8 +777,8 @@ async def run_literature_search_4mrr(
 ) -> PubMedSearchResult:
     """Execute 문헌검색기4MRR single-source search (PubMed OR Consensus) + optional AI Korean translation (Zero-PII)."""
     default_drugs, default_aes = suggest_default_keywords_from_case(case)
-    drugs = _split_csv_terms(drug_terms) or default_drugs
-    aes = _split_csv_terms(ae_terms) or default_aes
+    drugs = validate_search_terms(_split_csv_terms(drug_terms) or default_drugs, case_id=case.case_id)
+    aes = validate_search_terms(_split_csv_terms(ae_terms) or default_aes, case_id=case.case_id)
     if not drugs:
         raise ValueError("의심약물명(또는 성분명)을 입력해 주세요.")
 

@@ -13,8 +13,6 @@ from app.config import get_settings
 from app.schemas.case import CaseRecord
 from app.services.excel_parser import build_deterministic_narratives, extract_cases_from_excel
 from app.services.extractor import extract_case_from_pdf, refresh_case_checks
-from app.services.literature_screener import run_pubmed_screening
-from app.services.llm.factory import get_llm_provider
 from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
 from app.storage.repository import CaseRepository
 
@@ -108,15 +106,7 @@ async def upload_sae_pdf(
 
     repo.save_upload(case.case_id, file.filename, pdf_bytes)
 
-    if run_pubmed:
-        llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
-        try:
-            case.medical_assessment = await run_pubmed_screening(case, llm)
-            case.status = "screened"
-        except Exception as exc:
-            case.medical_assessment.pubmed.source_status = "api_error"
-            case.medical_assessment.pubmed.error_message = f"문헌 스크리닝 중 오류 발생: {exc}"
-
+    # 정책: 사례 정보는 외부 AI로 전송하지 않는다. run_pubmed/use_mock_llm 은 구버전 화면 호환용으로 무시한다.
     repo.save(case)
     return case
 
@@ -159,11 +149,6 @@ async def run_test_mode_sample(
     filename, pdf_bytes = _load_test_mode_pdf()
     case = await extract_case_from_pdf(pdf_bytes, filename, llm=None, is_sample_mode=True)
     repo.save_upload(case.case_id, filename, pdf_bytes)
-
-    if run_pubmed:
-        llm = get_llm_provider(force_mock=use_mock_llm, allow_fallback_to_mock=True)
-        case.medical_assessment = await run_pubmed_screening(case, llm)
-        case.status = "screened"
 
     repo.save(case)
     return case

@@ -22,7 +22,6 @@ from app.services.lit_search_4mrr import (
     run_literature_search_4mrr,
     suggest_default_keywords_from_case,
 )
-from app.services.literature_screener import run_pubmed_screening
 from app.services.llm.factory import get_llm_provider
 from app.storage.repository import CaseRepository
 
@@ -171,21 +170,10 @@ async def select_case_literature_numbers(case_id: str, payload: LiteratureSelect
     return case
 
 
-@router.post("/{case_id}/pubmed-screen", response_model=CaseRecord)
-async def screen_case_pubmed(case_id: str, payload: PubMedSearchRequest) -> CaseRecord:
-    """Legacy endpoint preserved for backward compatibility."""
-    case = repo.get(case_id)
-    if not case:
-        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
-
-    llm = get_llm_provider(force_mock=payload.use_mock_llm, allow_fallback_to_mock=True)
-    case.medical_assessment = await run_pubmed_screening(
-        case,
-        llm,
-        custom_query=payload.custom_query,
-        max_results=payload.max_results,
+@router.post("/{case_id}/pubmed-screen")
+async def screen_case_pubmed_disabled(case_id: str) -> None:
+    """폐지됨: 사례 요약을 외부 AI로 보내던 구 엔드포인트. 외부 AI는 문헌 초록 번역에만 사용한다."""
+    raise HTTPException(
+        status_code=410,
+        detail="이 기능은 외부 전송 정책에 따라 제거되었습니다. 문헌검색기4MRR(검색→번역→엑셀)을 사용하세요.",
     )
-    if case.status == "extracted":
-        case.status = "screened"
-    repo.save(case)
-    return case
