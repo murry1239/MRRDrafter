@@ -373,6 +373,18 @@ export interface CaseNarratives {
   case_narrative_ko: string;
   h_2_reporter_comments: string | null;
   h_4_sender_comments: string | null;
+  case_narrative_ko_ai?: string;
+  case_narrative_en_ai?: string;
+  narrative_mode?: 'ai' | 'manual' | null;
+  ai_narrative_model?: string | null;
+  ai_narrative_warnings?: string[];
+}
+
+export interface NarrativeReadinessResponse {
+  ready: boolean;
+  missing: string[];
+  mode: 'ai' | 'manual' | null;
+  model: string;
 }
 
 export interface ReviewMetadata {

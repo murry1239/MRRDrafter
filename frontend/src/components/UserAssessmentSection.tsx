@@ -11,13 +11,18 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CaseRecord, ExportValidationResult } from '../types/case';
+import { OllamaNarrativePanel } from './OllamaNarrativePanel';
 
 interface Props {
   caseRecord: CaseRecord;
   validation: ExportValidationResult | null;
+  dirty?: boolean;
   saving: boolean;
   onChange: (updated: CaseRecord) => void;
+  onCaseSynced: (updated: CaseRecord) => void;
+  onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
   onApprove: (reviewerName: string, reviewerNotes: string) => Promise<void>;
+  onToast: (type: 'success' | 'error', text: string) => void;
 }
 
 const WHO_UMC_OPTIONS = [
@@ -32,9 +37,13 @@ const WHO_UMC_OPTIONS = [
 export const UserAssessmentSection: React.FC<Props> = ({
   caseRecord,
   validation,
+  dirty = false,
   saving,
   onChange,
+  onCaseSynced,
+  onSaveCaseIfDirty,
   onApprove,
+  onToast,
 }) => {
   const ma = caseRecord.medical_assessment;
   const rx0 = caseRecord.e2b.reactions[0];
@@ -290,10 +299,26 @@ export const UserAssessmentSection: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* 3. Local Ollama Case Narrative (Real-time generation, edit & save right in Step 6) */}
+      <div className="space-y-3">
+        <div className="text-[18px] font-bold text-slate-900">
+          3. Case Narrative 작성 (로컬 Ollama 실시간 생성 · 편집 · 저장)
+        </div>
+        <OllamaNarrativePanel
+          caseRecord={caseRecord}
+          dirty={dirty}
+          showEditors={true}
+          onChange={onChange}
+          onCaseSynced={onCaseSynced}
+          onSaveCaseIfDirty={onSaveCaseIfDirty}
+          onToast={onToast}
+        />
+      </div>
+
       {/* Section B Medical Review Comments + Approval + All Downloads */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
         <div className="text-[18px] font-bold text-slate-900">
-          3. Section B. Medical Review 코멘트 · 최종 승인 및 산출물 다운로드
+          4. Section B. Medical Review 코멘트 · 최종 승인 및 산출물 다운로드
         </div>
 
         <textarea

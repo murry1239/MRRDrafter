@@ -1,12 +1,17 @@
 import React from 'react';
 import { RefreshCw, Loader2 } from 'lucide-react';
 import type { CaseRecord } from '../../types/case';
+import { OllamaNarrativePanel } from '../OllamaNarrativePanel';
 
 interface NarrativeTabProps {
   caseRecord: CaseRecord;
+  dirty?: boolean;
   regenerating: boolean;
   onChange: (updated: CaseRecord) => void;
+  onCaseSynced: (updated: CaseRecord) => void;
+  onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
   onRegenerate: () => Promise<void>;
+  onToast: (type: 'success' | 'error', text: string) => void;
 }
 
 const textareaCls =
@@ -14,9 +19,13 @@ const textareaCls =
 
 export const NarrativeTab: React.FC<NarrativeTabProps> = ({
   caseRecord,
+  dirty = false,
   regenerating,
   onChange,
+  onCaseSynced,
+  onSaveCaseIfDirty,
   onRegenerate,
+  onToast,
 }) => {
   const { narratives } = caseRecord;
 
@@ -39,16 +48,27 @@ export const NarrativeTab: React.FC<NarrativeTabProps> = ({
           type="button"
           disabled={regenerating}
           onClick={() => void onRegenerate()}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
         >
           {regenerating ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <RefreshCw className="h-4 w-4" />
           )}
-          수정된 E2B 데이터로 초안 재생성
+          규칙 기반(Zero-AI) 초안 재생성
         </button>
       </div>
+
+      {/* Local Ollama Real-Time Streaming Narrative Panel */}
+      <OllamaNarrativePanel
+        caseRecord={caseRecord}
+        dirty={dirty}
+        showEditors={false}
+        onChange={onChange}
+        onCaseSynced={onCaseSynced}
+        onSaveCaseIfDirty={onSaveCaseIfDirty}
+        onToast={onToast}
+      />
 
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">

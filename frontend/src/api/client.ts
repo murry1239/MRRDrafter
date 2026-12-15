@@ -7,6 +7,7 @@ import type {
   MedDRAHierarchyResponse,
   MedDRASearchResponse,
   MedDRAStatusResponse,
+  NarrativeReadinessResponse,
   SystemStatus,
 } from '../types/case';
 
@@ -245,6 +246,33 @@ export const api = {
       method: 'POST',
     });
     return handleResponse<CaseRecord>(resp);
+  },
+
+  async getNarrativeReadiness(caseId: string): Promise<NarrativeReadinessResponse> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/narrative/readiness`);
+    return handleResponse<NarrativeReadinessResponse>(resp);
+  },
+
+  async setNarrativeMode(caseId: string, mode: 'ai' | 'manual'): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/narrative/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async saveNarrative(caseId: string, payload: { ko: string; en: string }): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/narrative`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  narrativeStreamUrl(caseId: string, langs = 'ko,en'): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/narrative/stream?langs=${encodeURIComponent(langs)}`;
   },
 
   async approveCase(caseId: string, reviewerName: string, reviewerNotes: string): Promise<CaseRecord> {

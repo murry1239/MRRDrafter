@@ -715,9 +715,16 @@ export default function App() {
                 {parseTab === 'narrative' && (
                   <NarrativeTab
                     caseRecord={activeCase}
+                    dirty={dirty}
                     regenerating={regeneratingNarr}
                     onChange={handleCaseChange}
+                    onCaseSynced={(saved) => {
+                      handleCaseSyncedFromServer(saved);
+                      void refreshValidation(saved.case_id);
+                    }}
+                    onSaveCaseIfDirty={handleSave}
                     onRegenerate={handleRegenerateNarratives}
+                    onToast={showToast}
                   />
                 )}
                 {parseTab === 'json' && (
@@ -863,20 +870,27 @@ export default function App() {
                     6
                   </span>
                   <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                    인과성 평가 · 예측성 평가 (사용자 직접 작성) 및 최종 MRR / XML 출력
+                    인과성 평가 · 예측성 평가 · 로컬 Ollama 서술문 및 최종 MRR / XML 출력
                   </h2>
                 </div>
                 <p className="mt-1.5 text-[15px] text-slate-600">
-                  Step 1~5의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 의학적 인과성과 예측성을 직접 판단하여 작성합니다.
+                  Step 1~5의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 인과성·예측성을 작성한 뒤, 로컬 Ollama(127.0.0.1)로 Case Narrative를 실시간 생성·저장하고 최종 산출물을 내려받으세요.
                 </p>
               </div>
 
               <UserAssessmentSection
                 caseRecord={activeCase}
                 validation={validation}
+                dirty={dirty}
                 saving={saving}
                 onChange={handleCaseChange}
+                onCaseSynced={(saved) => {
+                  handleCaseSyncedFromServer(saved);
+                  void refreshValidation(saved.case_id);
+                }}
+                onSaveCaseIfDirty={handleSave}
                 onApprove={handleApprove}
+                onToast={showToast}
               />
             </section>
           </>
