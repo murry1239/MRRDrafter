@@ -233,6 +233,44 @@ async def fetch_available_models(payload: AIModelListRequest) -> dict:
         raise HTTPException(status_code=400, detail=f"모델 목록 조회 실패: {exc}")
 
 
+class ConsensusKeyUpdateRequest(BaseModel):
+    api_key: Optional[str] = None
+    clear: bool = False
+
+
+@router.put("/consensus-key")
+async def update_consensus_api_key(payload: ConsensusKeyUpdateRequest) -> dict:
+    """Persist or clear CONSENSUS_API_KEY in local project-root .env (never echoes raw secret)."""
+    import os
+    from pathlib import Path
+    from dotenv import set_key, unset_key
+    from app.api.routes_pubmed import _resolve_consensus_api_key
+
+    repo_root = Path(__file__).resolve().parents[3]
+    env_path = repo_root / ".env"
+
+    if payload.clear:
+        if env_path.exists():
+            unset_key(str(env_path), "CONSENSUS_API_KEY")
+        os.environ.pop("CONSENSUS_API_KEY", None)
+    else:
+        cleaned = (payload.api_key or "").strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="저장할 Consensus API Key를 입력해 주세요.")
+        if not env_path.exists():
+            env_path.touch()
+        set_key(str(env_path), "CONSENSUS_API_KEY", cleaned)
+        os.environ["CONSENSUS_API_KEY"] = cleaned
+
+    get_settings.cache_clear()
+    effective = _resolve_consensus_api_key()
+    return {
+        "configured": bool(effective),
+        "key_preview": mask_api_key(effective),
+        "env_file": str(env_path.name),
+    }
+
+
 @router.get("/egress-log")
 async def get_egress_audit_logs(limit: int = 30) -> dict:
     """Return read-only external transmission audit logs (metadata only, zero content/PII)."""

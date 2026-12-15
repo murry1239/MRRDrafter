@@ -847,6 +847,7 @@ export default function App() {
                 systemStatus={systemStatus}
                 onCaseUpdated={handleCaseSyncedFromServer}
                 onOpenAISettings={() => setAiSettingsOpen(true)}
+                onRefreshSystemStatus={refreshSystemStatus}
                 onToast={showToast}
               />
             </section>

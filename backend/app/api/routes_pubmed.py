@@ -46,6 +46,7 @@ class Literature4MRRSearchRequest(BaseModel):
     free_full_text: bool = True
     max_results: int = 30
     ai_mode: AIMode = "translate"
+    consensus_api_key: Optional[str] = None
 
 
 class LiteratureSelectionRequest(BaseModel):
@@ -104,7 +105,9 @@ async def search_case_literature_4mrr(case_id: str, payload: Literature4MRRSearc
         else ("consensus" if payload.site == "Consensus" else "pubmed")
     )
     effective_site: SiteId = "Consensus" if resolved_source == "consensus" else payload.site
-    consensus_key = _resolve_consensus_api_key() if resolved_source == "consensus" else ""
+    consensus_key = ""
+    if resolved_source == "consensus":
+        consensus_key = (payload.consensus_api_key or "").strip() or _resolve_consensus_api_key()
 
     try:
         result = await run_literature_search_4mrr(

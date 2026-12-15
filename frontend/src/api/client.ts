@@ -177,6 +177,18 @@ export const api = {
     return handleResponse<{ drug_terms: string[]; ae_terms: string[] }>(resp);
   },
 
+  async updateConsensusApiKey(payload: {
+    api_key?: string;
+    clear?: boolean;
+  }): Promise<{ configured: boolean; key_preview: string; env_file: string }> {
+    const resp = await fetch(`${API_BASE}/api/settings/consensus-key`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<{ configured: boolean; key_preview: string; env_file: string }>(resp);
+  },
+
   async searchLiterature4MRR(
     caseId: string,
     payload: {
@@ -189,6 +201,7 @@ export const api = {
       free_full_text?: boolean;
       max_results?: number;
       ai_mode?: 'translate' | 'summary' | 'none';
+      consensus_api_key?: string;
     },
   ): Promise<CaseRecord> {
     const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature/search`, {

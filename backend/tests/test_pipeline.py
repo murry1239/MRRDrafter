@@ -777,6 +777,75 @@ async def test_consensus_single_source_branching_errors_excel_and_mrr(monkeypatc
     client.delete(f"/api/cases/{cid}")
 
 
+def test_consensus_ui_key_override_priority(monkeypatch):
+    """Verify UI-provided consensus_api_key overrides env key and never leaks into stored case JSON."""
+    from fastapi.testclient import TestClient
+    from app.api import routes_pubmed
+    from app.main import create_app
+    from app.schemas.assessment import PubMedArticle
+    from app.services import lit_search_4mrr
+
+    app = create_app()
+    client = TestClient(app)
+
+    created = client.post("/api/cases/test-mode?run_pubmed=false")
+    assert created.status_code == 200
+    cid = created.json()["case_id"]
+
+    captured_keys: list[str] = []
+
+    async def fake_consensus(drug_terms, ae_terms, date_from, date_to, *, consensus_api_key, max_results=20):
+        captured_keys.append(consensus_api_key)
+        return (
+            "atorvastatin chest pain",
+            [
+                PubMedArticle(
+                    number=1,
+                    source="Consensus",
+                    pmid="CONS-999",
+                    title="UI Key Override Study",
+                    journal="J Cardiol",
+                    pub_year="2026",
+                    abstract="Sample abstract text.",
+                    pubmed_url="https://consensus.app/papers/ui-key-override/",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(lit_search_4mrr, "search_consensus_4mrr", fake_consensus)
+    monkeypatch.setattr(routes_pubmed, "_resolve_consensus_api_key", lambda: "env-fallback-key")
+
+    # 1. With UI override key -> must use UI key (not env fallback) and never echo secret back
+    resp_ui = client.post(
+        f"/api/cases/{cid}/literature/search",
+        json={
+            "search_source": "consensus",
+            "drug_terms": "atorvastatin",
+            "ae_terms": "Chest pain",
+            "ai_mode": "none",
+            "consensus_api_key": "ui-priority-secret-key",
+        },
+    )
+    assert resp_ui.status_code == 200
+    assert captured_keys == ["ui-priority-secret-key"]
+    assert "ui-priority-secret-key" not in resp_ui.text
+
+    # 2. Without UI override key -> must fall back to env key
+    resp_env = client.post(
+        f"/api/cases/{cid}/literature/search",
+        json={
+            "search_source": "consensus",
+            "drug_terms": "atorvastatin",
+            "ae_terms": "Chest pain",
+            "ai_mode": "none",
+        },
+    )
+    assert resp_env.status_code == 200
+    assert captured_keys == ["ui-priority-secret-key", "env-fallback-key"]
+
+    client.delete(f"/api/cases/{cid}")
+
+
 
 
 

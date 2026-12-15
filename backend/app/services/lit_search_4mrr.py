@@ -625,7 +625,7 @@ async def search_consensus_4mrr(
     api_key = (consensus_api_key or "").strip()
     if not api_key:
         raise ConsensusAPIError(
-            "CONSENSUS_API_KEY가 설정되지 않았습니다. 프로젝트 폴더의 .env 파일에 CONSENSUS_API_KEY를 입력한 뒤 다시 검색해 주세요."
+            "CONSENSUS_API_KEY가 설정되지 않았습니다. 화면의 Consensus API Key 입력란에 키를 입력하거나 프로젝트 폴더의 .env 파일에 CONSENSUS_API_KEY를 입력한 뒤 다시 검색해 주세요."
         )
 
     query = build_consensus_query(drug_terms, ae_terms)
@@ -666,7 +666,7 @@ async def search_consensus_4mrr(
 
     if resp.status_code in (401, 403):
         raise ConsensusAPIError(
-            f"Consensus API 인증에 실패했습니다 (HTTP {resp.status_code}). .env 파일의 CONSENSUS_API_KEY가 올바른지 확인해 주세요."
+            f"Consensus API 인증에 실패했습니다 (HTTP {resp.status_code}). 입력한 Consensus API Key 또는 .env 파일의 CONSENSUS_API_KEY가 올바른지 확인해 주세요."
         )
     if resp.status_code == 429:
         raise ConsensusAPIError(
