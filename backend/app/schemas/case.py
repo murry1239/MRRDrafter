@@ -29,6 +29,7 @@ class SourceDocumentMeta(BaseModel):
     filename: str
     source_format: Literal["pdf", "excel"] = "pdf"
     batch_label: Optional[str] = None
+    stored_upload_file: Optional[str] = None
     is_sample_mode: bool = False
     page_count: int = 0
     extracted_at: str = ""

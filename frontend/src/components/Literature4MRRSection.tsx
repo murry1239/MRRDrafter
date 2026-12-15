@@ -81,11 +81,27 @@ export const Literature4MRRSection: React.FC<Props> = ({
   const [aiMode, setAiMode] = useState<AIModeOption>(
     (pm.ai_mode as AIModeOption) || (systemStatus?.has_active_api_key ? 'translate' : 'none'),
   );
+  const [aiModeTouched, setAiModeTouched] = useState<boolean>(false);
   const [searching, setSearching] = useState<boolean>(false);
   const [selecting, setSelecting] = useState<boolean>(false);
   const [numbersInput, setNumbersInput] = useState<string>(
     (pm.selected_numbers || []).join(', '),
   );
+
+  // When systemStatus finishes loading and an API key exists, default aiMode to 'translate' unless user changed it
+  useEffect(() => {
+    if (!aiModeTouched && !pm.ai_mode && systemStatus?.has_active_api_key && aiMode === 'none') {
+      setAiMode('translate');
+    }
+  }, [systemStatus?.has_active_api_key, aiModeTouched, pm.ai_mode, aiMode]);
+
+  // Clamp maxResults to 50 when switching to Consensus
+  const handleChangeSearchSource = (next: LiteratureSearchSource) => {
+    setSearchSource(next);
+    if (next === 'consensus' && maxResults > 50) {
+      setMaxResults(50);
+    }
+  };
 
   // Sync defaults whenever active case switches
   useEffect(() => {
@@ -93,6 +109,9 @@ export const Literature4MRRSection: React.FC<Props> = ({
     const nextSrc: LiteratureSearchSource =
       curPm.search_source === 'consensus' || curPm.site === 'Consensus' ? 'consensus' : 'pubmed';
     setSearchSource(nextSrc);
+    if (nextSrc === 'consensus' && maxResults > 50) {
+      setMaxResults(50);
+    }
     setDrugTerms(
       curPm.drug_terms && curPm.drug_terms.length > 0
         ? curPm.drug_terms.join(', ')
@@ -237,7 +256,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
               name="lit-search-source"
               value="pubmed"
               checked={searchSource === 'pubmed'}
-              onChange={() => setSearchSource('pubmed')}
+              onChange={() => handleChangeSearchSource('pubmed')}
               className="mt-1 h-5 w-5 text-blue-600 cursor-pointer"
             />
             <div className="min-w-0 flex-1">
@@ -265,7 +284,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
               name="lit-search-source"
               value="consensus"
               checked={searchSource === 'consensus'}
-              onChange={() => setSearchSource('consensus')}
+              onChange={() => handleChangeSearchSource('consensus')}
               className="mt-1 h-5 w-5 text-indigo-600 cursor-pointer"
             />
             <div className="min-w-0 flex-1">
@@ -327,7 +346,11 @@ export const Literature4MRRSection: React.FC<Props> = ({
             min={1}
             max={searchSource === 'consensus' ? 50 : 200}
             value={maxResults}
-            onChange={(e) => setMaxResults(Number(e.target.value) || 20)}
+            onChange={(e) => {
+              const lim = searchSource === 'consensus' ? 50 : 200;
+              const v = Math.max(1, Math.min(Number(e.target.value) || 20, lim));
+              setMaxResults(v);
+            }}
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           />
         </div>
@@ -360,7 +383,10 @@ export const Literature4MRRSection: React.FC<Props> = ({
           <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">AI 번역/요약 옵션</label>
           <select
             value={aiMode}
-            onChange={(e) => setAiMode(e.target.value as AIModeOption)}
+            onChange={(e) => {
+              setAiModeTouched(true);
+              setAiMode(e.target.value as AIModeOption);
+            }}
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           >
             <option value="translate">AI 초록 한글 번역 (전체)</option>

@@ -10,7 +10,6 @@ pymupdf>=1.24.10
 python-docx>=1.1.2
 docxtpl>=0.19.0
 openpyxl>=3.1.5
-requests>=2.32.0
 lxml>=5.3.0
 reportlab>=4.2.5
 google-genai>=1.0.0

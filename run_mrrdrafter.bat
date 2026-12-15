@@ -47,7 +47,7 @@ echo [2/3] Creating virtual environment in backend\.venv...
 if errorlevel 1 goto :ERR_VENV
 
 :CHECK_DEPS
-"%VENV_PY%" -c "import uvicorn, fastapi, pdfplumber, openpyxl, requests, docx, lxml" >nul 2>&1
+"%VENV_PY%" -c "import uvicorn, fastapi, pdfplumber, openpyxl, httpx, pymupdf, docx, docxtpl, lxml" >nul 2>&1
 if not errorlevel 1 goto :START_SERVER
 echo [2/3] Installing or updating required Python packages...
 "%VENV_PY%" -m pip install --upgrade pip

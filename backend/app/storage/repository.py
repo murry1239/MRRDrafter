@@ -45,13 +45,35 @@ class CaseRepository:
     def delete(self, case_id: str) -> bool:
         path = self._case_path(case_id)
         safe_id = "".join(ch for ch in case_id if ch.isalnum() or ch in ("-", "_"))
+        stored_upload_name: Optional[str] = None
+        if path.exists():
+            try:
+                existing = CaseRecord.model_validate_json(path.read_text(encoding="utf-8"))
+                stored_upload_name = existing.source_document.stored_upload_file
+            except Exception:
+                stored_upload_name = None
+
         deleted = False
         if path.exists():
             path.unlink()
             deleted = True
+
+        # Delete per-case uploaded files (single PDF uploads)
         for up in self.uploads_dir.glob(f"{safe_id}_*"):
             if up.is_file():
                 up.unlink()
+
+        # Delete shared batch upload file ONLY when no remaining case still references it
+        if stored_upload_name:
+            still_referenced = any(
+                c.source_document.stored_upload_file == stored_upload_name
+                for c in self.list_all()
+            )
+            if not still_referenced:
+                shared_path = self.uploads_dir / Path(stored_upload_name).name
+                if shared_path.is_file():
+                    shared_path.unlink()
+
         return deleted
 
     def delete_all(self) -> int:
@@ -72,5 +94,15 @@ class CaseRepository:
         stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(raw_name).stem).strip(". ")[:80] or "upload"
         suffix = Path(raw_name).suffix[:10] or ".pdf"
         dest = self.uploads_dir / f"{case_id}_{stem}{suffix}"
+        dest.write_bytes(content)
+        return dest
+
+    def save_shared_upload(self, batch_id: str, filename: str, content: bytes) -> Path:
+        import re
+
+        raw_name = Path(filename).name
+        stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(raw_name).stem).strip(". ")[:80] or "upload"
+        suffix = Path(raw_name).suffix[:10] or ".xlsx"
+        dest = self.uploads_dir / f"BATCH-{batch_id}_{stem}{suffix}"
         dest.write_bytes(content)
         return dest

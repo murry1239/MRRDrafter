@@ -109,7 +109,8 @@ async def upload_sae_pdf(
             detail=f"로컬 PDF 파싱 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
         ) from exc
 
-    repo.save_upload(case.case_id, file.filename, pdf_bytes)
+    saved_pdf = repo.save_upload(case.case_id, file.filename, pdf_bytes)
+    case.source_document.stored_upload_file = saved_pdf.name
 
     # 정책: 사례 정보는 외부 AI로 전송하지 않는다. run_pubmed/use_mock_llm 은 구버전 화면 호환용으로 무시한다.
     repo.save(case)
@@ -138,10 +139,16 @@ async def upload_sae_excel(
             detail=f"로컬 Excel 파싱 중 오류가 발생했습니다 ({type(exc).__name__}): {exc}",
         ) from exc
 
-    for c in cases:
-        repo.save(c)
+    shared_name: Optional[str] = None
     if cases:
-        repo.save_upload(cases[0].case_id, file.filename, excel_bytes)
+        from uuid import uuid4
+
+        saved_xlsx = repo.save_shared_upload(uuid4().hex[:8].upper(), file.filename, excel_bytes)
+        shared_name = saved_xlsx.name
+
+    for c in cases:
+        c.source_document.stored_upload_file = shared_name
+        repo.save(c)
     return cases
 
 
@@ -153,7 +160,8 @@ async def run_test_mode_sample(
     """Load sample CDMS SAE Report PDF (templates/sae_samples/) and execute 100% Zero-AI local parsing."""
     filename, pdf_bytes = _load_test_mode_pdf()
     case = await extract_case_from_pdf(pdf_bytes, filename, llm=None, is_sample_mode=True)
-    repo.save_upload(case.case_id, filename, pdf_bytes)
+    saved_pdf = repo.save_upload(case.case_id, filename, pdf_bytes)
+    case.source_document.stored_upload_file = saved_pdf.name
 
     repo.save(case)
     return case

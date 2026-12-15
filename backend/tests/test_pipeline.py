@@ -16,112 +16,39 @@ from app.exporters.e2b_xml.validator import validate_case_for_e2b_r3
 from app.exporters.mrr.docxtpl_renderer import DocxTplMRRRenderer
 from app.exporters.mrr.view_model import build_mrr_view_model
 from app.main import create_app
-from app.schemas.assessment import PubMedArticle
+from app.schemas.assessment import HighlightedSentence, PubMedArticle
 from app.services.extractor import extract_case_from_pdf
-from app.services.literature_screener import run_pubmed_screening, verify_sentence_in_abstract
+from app.services.lit_search_4mrr import apply_selected_article_numbers
 from app.services.llm.base import BaseLLMProvider
 from app.services.llm.mock_provider import MockLLMProvider
 from app.services.pdf_parser import parse_sae_pdf
-from app.services.pubmed_client import PubMedClient, parse_pubmed_efetch_xml
 from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
 
 
-SAMPLE_PUBMED_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
-<PubmedArticleSet>
-  <PubmedArticle>
-    <MedlineCitation>
-      <PMID>39000001</PMID>
-      <Article>
-        <Journal>
-          <Title>Journal of Immunotherapy Oncology</Title>
-          <JournalIssue>
-            <PubDate><Year>2024</Year></PubDate>
-          </JournalIssue>
-        </Journal>
-        <ArticleTitle>Immune-mediated hepatitis induced by pembrolizumab in NSCLC patients.</ArticleTitle>
-        <Abstract>
-          <AbstractText Label="BACKGROUND">Immune-mediated hepatitis is a well-recognized adverse event associated with pembrolizumab therapy.</AbstractText>
-          <AbstractText Label="RESULTS">Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy.</AbstractText>
-        </Abstract>
-        <AuthorList>
-          <Author><LastName>Kim</LastName><Initials>SH</Initials></Author>
-          <Author><LastName>Lee</LastName><Initials>HJ</Initials></Author>
-        </AuthorList>
-      </Article>
-    </MedlineCitation>
-    <PubmedData>
-      <ArticleIdList>
-        <ArticleId IdType="doi">10.1000/jio.2024.001</ArticleId>
-      </ArticleIdList>
-    </PubmedData>
-  </PubmedArticle>
-</PubmedArticleSet>
-"""
-
-
-class FakePubMedClient(PubMedClient):
-    async def search_and_fetch(self, queries: list[str], max_results: int | None = None):
-        return queries[:1], parse_pubmed_efetch_xml(SAMPLE_PUBMED_XML)
-
-
-class HallucinatingLLM(BaseLLMProvider):
-    """Simulates a misbehaving LLM that invents a fake PMID and alters a quote."""
-
-    provider_name = "test_hallucinator"
-    model_name = "test"
-
-    async def generate_json(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        *,
-        task_name: str = "",
-        context: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        return {
-            "seriousness": {
-                "is_serious": True,
-                "criteria": ["Hospitalization"],
-                "rationale": "Serious event",
-                "supporting_pmids": ["39000001", "99999999_FAKE"],
-            },
-            "relatedness": {
-                "primary_scale": "WHO-UMC",
-                "who_umc_category": "Probable / Likely",
-                "binary_category": "Related",
-                "rationale": "Consistent with literature",
-                "supporting_pmids": ["39000001", "88888888_FAKE"],
-            },
-            "expectedness": {
-                "category": "Expected",
-                "reference_document": "K-Label",
-                "rationale": "Known irAE",
-                "supporting_pmids": ["39000001"],
-            },
-            "screened_articles": [
-                {
-                    "pmid": "39000001",
-                    "relevance_aspects": ["relatedness", "expectedness"],
-                    "highlighted_sentences": [
-                        {
-                            "text": "Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy.",
-                            "aspect": "relatedness",
-                        },
-                        {
-                            "text": "This completely fabricated quote never appeared in the abstract.",
-                            "aspect": "expectedness",
-                        },
-                    ],
-                    "selected_for_mrr": True,
-                },
-                {
-                    "pmid": "99999999_FAKE",
-                    "relevance_aspects": ["relatedness"],
-                    "highlighted_sentences": [{"text": "Fake text", "aspect": "relatedness"}],
-                    "selected_for_mrr": True,
-                },
-            ],
-        }
+def _sample_verified_article() -> PubMedArticle:
+    return PubMedArticle(
+        number=1,
+        source="PubMed",
+        pmid="39000001",
+        title="Immune-mediated hepatitis induced by pembrolizumab in NSCLC patients.",
+        authors=["Kim SH", "Lee HJ"],
+        journal="Journal of Immunotherapy Oncology",
+        pub_year="2024",
+        doi="10.1000/jio.2024.001",
+        pubmed_url="https://pubmed.ncbi.nlm.nih.gov/39000001/",
+        abstract=(
+            "BACKGROUND: Immune-mediated hepatitis is a well-recognized adverse event associated with pembrolizumab therapy. "
+            "RESULTS: Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy."
+        ),
+        highlighted_sentences=[
+            HighlightedSentence(
+                text="Grade 3 transaminase elevation occurred at a median onset of 3 to 6 weeks and improved following drug discontinuation and systemic corticosteroid therapy.",
+                aspect="relatedness",
+                verified_in_abstract=True,
+            )
+        ],
+        selected_for_mrr=True,
+    )
 
 
 def test_sample_pdf_generation_and_parsing():
@@ -161,38 +88,15 @@ async def test_extraction_null_integrity_and_four_elements():
 
 
 @pytest.mark.asyncio
-async def test_pubmed_anti_hallucination_guard():
-    pdf_bytes = generate_sample_sae_pdf()
-    case = await extract_case_from_pdf(
-        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
-    )
-    assessment = await run_pubmed_screening(
-        case, HallucinatingLLM(), pubmed_client=FakePubMedClient()
-    )
-
-    # Fake PMIDs must be completely stripped
-    returned_pmids = [a.pmid for a in assessment.pubmed.articles]
-    assert returned_pmids == ["39000001"]
-    assert "99999999_FAKE" not in assessment.seriousness.supporting_pmids
-    assert "88888888_FAKE" not in assessment.relatedness.supporting_pmids
-
-    # Fabricated sentence must be dropped; verbatim sentence must survive
-    highlights = assessment.pubmed.articles[0].highlighted_sentences
-    assert len(highlights) == 1
-    assert "Grade 3 transaminase elevation" in highlights[0].text
-    assert highlights[0].verified_in_abstract is True
-    assert verify_sentence_in_abstract("Not in abstract at all", assessment.pubmed.articles[0].abstract) is False
-
-
-@pytest.mark.asyncio
 async def test_mrr_docx_and_e2b_xml_generation():
     pdf_bytes = generate_sample_sae_pdf()
     case = await extract_case_from_pdf(
         pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
     )
-    case.medical_assessment = await run_pubmed_screening(
-        case, MockLLMProvider(), pubmed_client=FakePubMedClient()
-    )
+    case.medical_assessment.pubmed.articles = [_sample_verified_article()]
+    apply_selected_article_numbers(case, "1")
+    case.medical_assessment.relatedness.who_umc_category = "Probable / Likely"
+    case.medical_assessment.relatedness.binary_category = "Related"
     case.review_metadata.reviewer_name = "Dr. Reviewer"
     case.review_metadata.approved_for_export = True
 
@@ -265,10 +169,9 @@ async def test_real_cdms_saer_pv08b_v03_e2e():
     assert lab_dates == sorted(lab_dates)
     assert len(lab_dates) == 5
 
-    # 4. Run PubMed screening (using fake client in unit test)
-    case.medical_assessment = await run_pubmed_screening(
-        case, MockLLMProvider(), pubmed_client=FakePubMedClient()
-    )
+    # 4. Apply user-selected real literature via 문헌검색기4MRR (Zero-PII)
+    case.medical_assessment.pubmed.articles = [_sample_verified_article()]
+    apply_selected_article_numbers(case, "1")
 
     # 5. Render PV08B-V03 base-template .docx & verify header/footer/checkboxes/fonts/no Fabry leftover
     fname = build_mrr_filename(case)
@@ -421,7 +324,6 @@ def test_second_edc_layout_and_88_concomitant_drugs():
     no-space '입원기간', 현병력/과거병력, and combined '검사결과(단위)'."""
     from app.schemas.case import ExtractedPage
     from app.services.cdms_parser import parse_cdms_9block_saer
-    from app.services.extractor import _split_concomitant_markdown
 
     # Page 1: 과제 정보, 환자 정보, 병력, 이상사례, 검사치, [의약품등 정보_의심] (2 suspect drugs)
     page1 = ExtractedPage(
@@ -561,53 +463,9 @@ def test_second_edc_layout_and_88_concomitant_drugs():
     crp_lab = next(lb for lb in labs if lb.f_r_2_1_test_name == "CRP")
     assert crp_lab.f_r_3_2_result_value == "<0.05" and crp_lab.f_r_3_3_result_unit == "mg/dL"
 
-    # 6. Markdown chunking for 88 concomitant rows splits into 4 chunks (25+25+25+13)
-    md_lines = [
-        "# Core Report",
-        "[의약품등 정보_병용]",
-        "| " + " | ".join(concom_headers) + " |",
-        "| " + " | ".join(["---"] * len(concom_headers)) + " |",
-        *["| " + " | ".join(r) + " |" for r in concom_rows_all],
-        "조사자 서명: 김의사",
-    ]
-    core_md, chunks = _split_concomitant_markdown("\n".join(md_lines))
-    assert len(chunks) == 4
-    assert "조사자 서명: 김의사" in core_md
-    assert "병용약물88정" in chunks[-1]
 
-
-@pytest.mark.asyncio
-async def test_pubmed_screening_llm_resilience_and_bad_pdf_json_error():
-    """Verify non-exact LLM enum values or LLM failure during PubMed screening never crash upload,
-    and corrupted PDF uploads return structured JSON errors instead of plain-text 500."""
-
-    class NonStandardEnumLLM(BaseLLMProvider):
-        provider_name = "test_weird"
-        model_name = "test"
-
-        async def generate_json(self, system_prompt, user_prompt, *, task_name="", context=None):
-            return {
-                "seriousness": {"is_serious": True, "criteria": ["Hospitalization"], "rationale": "Serious"},
-                "relatedness": {
-                    "primary_scale": "WHO-UMC",
-                    "who_umc_category": "Probable",  # Non-exact variant (missing '/ Likely')
-                    "binary_category": "Unrelated",  # Non-exact variant (instead of 'Not Related')
-                    "rationale": "Normalized safely",
-                },
-                "expectedness": {"category": "Unlisted", "rationale": "Normalized safely"},
-                "screened_articles": [],
-            }
-
-    pdf_bytes = generate_sample_sae_pdf()
-    case = await extract_case_from_pdf(
-        pdf_bytes, SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
-    )
-    ma = await run_pubmed_screening(case, NonStandardEnumLLM(), pubmed_client=FakePubMedClient())
-    assert ma.relatedness.who_umc_category == "Probable / Likely"
-    assert ma.relatedness.binary_category == "Not Related"
-    assert ma.expectedness.category == "Unexpected"
-
-    # Malformed PDF upload must return clean JSON detail (HTTP 422), never plain-text 500
+def test_bad_pdf_upload_returns_clean_json_error():
+    """Verify corrupted PDF uploads return structured JSON 422 errors instead of plain-text 500."""
     app = create_app()
     client = TestClient(app)
     bad_resp = client.post(

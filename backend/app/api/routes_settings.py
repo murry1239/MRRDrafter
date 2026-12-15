@@ -153,7 +153,10 @@ async def test_ai_connection(payload: AIConnectionTestRequest) -> dict:
 
     model = (payload.model or PROVIDER_CATALOG[payload.provider]["default_model"]).strip()
     try:
+        from app.services.egress_guard import log_egress
+
         llm = build_provider(payload.provider, api_key, model)
+        log_egress(f"{payload.provider}/{model}", "connection_test", items=1, chars=32, note="health_ping_no_pii")
         res = await llm.generate_json(
             "Respond only with JSON: {\"status\": \"ok\"}",
             "Reply with {\"status\": \"ok\"}.",
@@ -186,6 +189,10 @@ async def fetch_available_models(payload: AIModelListRequest) -> dict:
         raise HTTPException(status_code=400, detail="모델 목록을 불러오려면 먼저 API 키를 입력해 주세요.")
 
     try:
+        from app.services.egress_guard import log_egress
+
+        log_egress(f"{payload.provider}/models", "list_models", items=0, chars=0, note="metadata_only")
+
         if payload.provider == "gemini":
             from google import genai
 
@@ -224,3 +231,15 @@ async def fetch_available_models(payload: AIModelListRequest) -> dict:
         return {"models": []}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"모델 목록 조회 실패: {exc}")
+
+
+@router.get("/egress-log")
+async def get_egress_audit_logs(limit: int = 30) -> dict:
+    """Return read-only external transmission audit logs (metadata only, zero content/PII)."""
+    from app.services.egress_guard import ALLOWED_LLM_TASKS, read_egress_logs
+
+    return {
+        "policy": "zero_ai_zero_pii_except_public_literature_translation",
+        "allowed_llm_tasks": sorted(ALLOWED_LLM_TASKS),
+        "logs": read_egress_logs(limit=limit),
+    }

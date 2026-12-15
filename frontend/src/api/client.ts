@@ -182,16 +182,20 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
-  async runPubmedScreen(caseId: string, customQuery?: string, maxResults = 8): Promise<CaseRecord> {
-    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/pubmed-screen`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        custom_query: customQuery?.trim() ? customQuery.trim() : null,
-        max_results: maxResults,
-      }),
-    });
-    return handleResponse<CaseRecord>(resp);
+  async getEgressLogs(limit = 30): Promise<{
+    policy: string;
+    allowed_llm_tasks: string[];
+    logs: Array<{
+      ts: string;
+      destination: string;
+      task: string;
+      items: number;
+      chars: number;
+      note: string;
+    }>;
+  }> {
+    const resp = await fetch(`${API_BASE}/api/settings/egress-log?limit=${limit}`);
+    return handleResponse(resp);
   },
 
   async regenerateNarratives(caseId: string): Promise<CaseRecord> {

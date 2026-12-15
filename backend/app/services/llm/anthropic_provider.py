@@ -26,6 +26,9 @@ class AnthropicProvider(BaseLLMProvider):
         task_name: str = "",
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        from app.services.egress_guard import assert_llm_task_allowed
+
+        assert_llm_task_allowed(task_name, self.provider_name)
         response = await self._client.messages.create(
             model=self.model_name,
             max_tokens=8192,
