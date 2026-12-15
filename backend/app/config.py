@@ -50,6 +50,7 @@ class Settings(BaseSettings):
         alias="CORS_ORIGINS",
     )
     data_dir: str = Field(default="./data", alias="DATA_DIR")
+    meddra_db_path: str = Field(default="data/meddra.db", alias="MEDDRA_DB_PATH")
     custom_mrr_template_path: str = Field(default="", alias="CUSTOM_MRR_TEMPLATE_PATH")
 
     @property
@@ -63,6 +64,23 @@ class Settings(BaseSettings):
             path = Path(__file__).resolve().parent.parent / path
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    @property
+    def resolved_meddra_db_path(self) -> Path:
+        raw = (self.meddra_db_path or "data/meddra.db").strip()
+        p = Path(raw)
+        if p.is_absolute():
+            return p
+        # Resolve relative to project root (<MRRDrafter>/data/meddra.db)
+        project_root = Path(__file__).resolve().parents[2]
+        primary = project_root / p
+        if primary.exists():
+            return primary
+        # Graceful fallback if user copied meddra.db into backend/data/meddra.db
+        backend_alt = Path(__file__).resolve().parent.parent / p
+        if backend_alt.exists():
+            return backend_alt
+        return primary
 
     def has_active_llm_key(self) -> bool:
         if self.llm_provider == "gemini":

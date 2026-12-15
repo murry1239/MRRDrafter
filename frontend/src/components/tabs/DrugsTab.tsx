@@ -1,6 +1,7 @@
-import React from 'react';
-import { Plus, Trash2, Pill } from 'lucide-react';
-import type { CaseRecord, DrugItem } from '../../types/case';
+import React, { useState } from 'react';
+import { Plus, Trash2, Pill, Search } from 'lucide-react';
+import type { CaseRecord, DrugItem, MedDRASearchItem } from '../../types/case';
+import { MedDRABrowserModal } from '../MedDRABrowserModal';
 
 interface DrugsTabProps {
   caseRecord: CaseRecord;
@@ -12,6 +13,7 @@ const inputCls =
 const labelCls = 'block text-[14.5px] font-semibold text-slate-700 mb-1.5';
 
 export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
+  const [meddraDrugIdx, setMeddraDrugIdx] = useState<number | null>(null);
   const drugs = caseRecord.e2b.drugs;
 
   const setDrugs = (next: DrugItem[]) => {
@@ -22,6 +24,33 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
     const next = [...drugs];
     next[idx] = { ...next[idx], ...patch };
     setDrugs(next);
+  };
+
+  const applyIndicationMedDRA = (idx: number, item: MedDRASearchItem) => {
+    const drug = drugs[idx];
+    const ind = drug.g_k_7_r_indications[0] || {
+      verbatim: null,
+      indication_ko: null,
+      indication_en: null,
+      meddra_pt_name: null,
+      meddra_pt_code: null,
+    };
+    updateDrug(idx, {
+      g_k_7_r_indications: [
+        {
+          ...ind,
+          verbatim: ind.verbatim || item.llt_name_en || item.llt_name_ko,
+          meddra_version: item.version,
+          meddra_llt_code: item.llt_code,
+          meddra_llt_name: item.llt_name_en,
+          meddra_llt_name_ko: item.llt_name_ko || null,
+          meddra_pt_code: item.pt_code,
+          meddra_pt_name: item.pt_name_en,
+          meddra_pt_name_ko: item.pt_name_ko || null,
+          meddra_soc_name: item.primary_soc_name_en || null,
+        },
+      ],
+    });
   };
 
   const addDrug = () => {
@@ -55,13 +84,18 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
     ]);
   };
 
+  const activeInd =
+    meddraDrugIdx !== null && drugs[meddraDrugIdx]
+      ? drugs[meddraDrugIdx].g_k_7_r_indications[0]
+      : null;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-bold text-slate-900">의심약물 및 병용약물 (Drugs — G.k)</h3>
           <p className="text-xs text-slate-500">
-            의심약물의 성분명(Active Substance)은 PubMed 문헌 검색 쿼리에 자동 반영됩니다. 취소선/삭제 행은 자동 제외되었습니다.
+            의심약물의 성분명(Active Substance)은 문헌검색기4MRR 키워드에 자동 반영되며, 적응증(G.k.7.r)에 오프라인 MedDRA 코딩을 적용할 수 있습니다.
           </p>
         </div>
         <button
@@ -159,7 +193,7 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
                 <input
                   className={inputCls}
                   value={sub.substance_name ?? ''}
-                  placeholder="영문 성분명 (PubMed 검색용)"
+                  placeholder="영문 성분명 (문헌 검색용)"
                   onChange={(e) =>
                     updateDrug(idx, {
                       g_k_2_3_r_substances: [{ ...sub, substance_name: e.target.value || null }],
@@ -213,17 +247,41 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
                 />
               </div>
               <div>
-                <label className={labelCls}>적응증 (Indication, G.k.7.r)</label>
-                <input
-                  className={inputCls}
-                  value={ind.verbatim ?? ''}
-                  placeholder="미기재"
-                  onChange={(e) =>
-                    updateDrug(idx, {
-                      g_k_7_r_indications: [{ ...ind, verbatim: e.target.value || null }],
-                    })
-                  }
-                />
+                <label className={labelCls}>적응증 / 투여목적 (Indication, G.k.7.r)</label>
+                <div className="flex gap-1.5">
+                  <input
+                    className={inputCls}
+                    value={ind.verbatim ?? ind.indication_ko ?? ind.indication_en ?? ''}
+                    placeholder="미기재"
+                    onChange={(e) =>
+                      updateDrug(idx, {
+                        g_k_7_r_indications: [{ ...ind, verbatim: e.target.value || null }],
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMeddraDrugIdx(idx)}
+                    title="적응증 MedDRA 검색 (G.k.7.r.2)"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-2 text-[14px] font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <Search className="h-4 w-4" />
+                    MedDRA
+                  </button>
+                </div>
+                {ind.meddra_llt_code && (
+                  <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1 text-[13.5px] font-semibold text-indigo-900 ring-1 ring-indigo-200">
+                    <span className="font-mono font-bold text-indigo-700">{ind.meddra_llt_code}</span>
+                    <span>|</span>
+                    <span>
+                      {ind.meddra_llt_name || ind.meddra_llt_name_ko} →{' '}
+                      <strong>{ind.meddra_pt_name || ind.meddra_pt_name_ko}</strong>
+                    </span>
+                    {ind.meddra_version && (
+                      <span className="text-[12.5px] text-indigo-600">(v{ind.meddra_version})</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -252,6 +310,28 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
           </div>
         );
       })}
+
+      <MedDRABrowserModal
+        open={meddraDrugIdx !== null}
+        targetLabel={
+          meddraDrugIdx !== null
+            ? `투여목적 / 적응증 (G.k.7.r) — #${meddraDrugIdx + 1} ${drugs[meddraDrugIdx]?.g_k_2_2_medicinal_product_name || ''}`
+            : undefined
+        }
+        initialQuery={
+          activeInd?.indication_en ||
+          activeInd?.indication_ko ||
+          activeInd?.verbatim ||
+          activeInd?.meddra_pt_name ||
+          ''
+        }
+        onSelect={(item) => {
+          if (meddraDrugIdx !== null) {
+            applyIndicationMedDRA(meddraDrugIdx, item);
+          }
+        }}
+        onClose={() => setMeddraDrugIdx(null)}
+      />
     </div>
   );
 };

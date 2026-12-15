@@ -33,3 +33,9 @@ Thumbs.db
 
 # 외부 전송 감사 로그 등 런타임 데이터
 backend/data/
+
+# MedDRA 라이선스 보호 (DB 및 공식 ASCII 원본 절대 커밋 금지)
+meddra*.db
+data/meddra*.db
+*.asc
+MedDRA*/

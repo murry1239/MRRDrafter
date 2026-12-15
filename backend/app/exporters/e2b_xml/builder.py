@@ -303,14 +303,20 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
         for mh in pt.d_7_1_r_medical_history:
             c_mh = _el(org_mh, "component", {"typeCode": "COMP"})
             obs = _el(c_mh, "observation", {"classCode": "OBS", "moodCode": "EVN"})
-            if mh.meddra_llt_code:
-                code_el = _el(obs, "code", {"code": mh.meddra_llt_code, "codeSystem": OID_MEDDRA})
+            mh_code = mh.meddra_llt_code or mh.meddra_pt_code
+            if mh_code:
+                mh_attrib = {"code": mh_code, "codeSystem": OID_MEDDRA}
+                if mh.meddra_version:
+                    mh_attrib["codeSystemVersion"] = mh.meddra_version
+                if mh.meddra_llt_name or mh.meddra_pt_name:
+                    mh_attrib["displayName"] = mh.meddra_llt_name or mh.meddra_pt_name or ""
+                code_el = _el(obs, "code", mh_attrib)
             else:
                 code_el = _el(obs, "code", {"nullFlavor": "NI"})
             mh_text = mh.condition_en or mh.condition_ko or mh.condition_verbatim
             if mh_text:
                 _el(code_el, "originalText", text=mh_text)
-            _cmt(obs, "D.7.1.r.1b: Structured Information on Relevant Medical History (disease / MedDRA code)")
+            _cmt(obs, "D.7.1.r.1a/D.7.1.r.1b: MedDRA Version & Code for Relevant Medical History")
 
             eff = _el(obs, "effectiveTime", {f"{{{XSI_NS}}}type": "IVL_TS"})
             st_d = _clean_e2b_date(mh.start_date or mh.start_date_raw)
@@ -341,10 +347,19 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
         for lb in e2b.tests_and_procedures:
             c_lb = _el(org_lab, "component", {"typeCode": "COMP"})
             obs = _el(c_lb, "observation", {"classCode": "OBS", "moodCode": "EVN"})
-            code_el = _el(obs, "code", {"nullFlavor": "NI"})
+            lb_code = lb.meddra_llt_code or lb.meddra_pt_code
+            if lb_code:
+                lb_attrib = {"code": lb_code, "codeSystem": OID_MEDDRA}
+                if lb.meddra_version:
+                    lb_attrib["codeSystemVersion"] = lb.meddra_version
+                if lb.meddra_llt_name or lb.meddra_pt_name:
+                    lb_attrib["displayName"] = lb.meddra_llt_name or lb.meddra_pt_name or ""
+                code_el = _el(obs, "code", lb_attrib)
+            else:
+                code_el = _el(obs, "code", {"nullFlavor": "NI"})
             if lb.f_r_2_1_test_name:
-                _el(code_el, "originalText", text=lb.f_r_2_1_test_name)
-            _cmt(obs, "F.r.2.1: Test Name (free text)")
+                _el(code_el, "originalText", text=lb.f_r_2_1_test_name, e2b_note="F.r.2.1: Test Name (free text)")
+            _cmt(obs, "F.r.2.2a/F.r.2.2b: MedDRA Version & Code for Test Name")
 
             td = _clean_e2b_date(lb.f_r_1_test_date)
             if td:
@@ -414,8 +429,8 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
             val_attrib = {f"{{{XSI_NS}}}type": "CE", "code": med_code, "codeSystem": OID_MEDDRA}
             if rx.meddra.version:
                 val_attrib["codeSystemVersion"] = rx.meddra.version
-            if rx.meddra.selected_pt_name:
-                val_attrib["displayName"] = rx.meddra.selected_pt_name
+            if rx.meddra.selected_llt_name or rx.meddra.selected_pt_name:
+                val_attrib["displayName"] = rx.meddra.selected_llt_name or rx.meddra.selected_pt_name or ""
             val_el = _el(obs, "value", val_attrib)
         else:
             val_el = _el(obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
@@ -429,7 +444,7 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
                 text=orig_text,
                 e2b_note="E.i.1.1a: Reaction / Event as Reported by the Primary Source",
             )
-        _cmt(obs, "E.i.2.1b: Reaction / Event (MedDRA code)")
+        _cmt(obs, "E.i.2.1a/E.i.2.1b: Reaction / Event (MedDRA Version & LLT Code)")
 
         # E.i.3.2a-f Seriousness Criteria
         ser = rx.e_i_3_2_seriousness
@@ -550,21 +565,32 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
                         dq_attrib["unit"] = dos.dose_unit
                     _el(sub_adm, "doseQuantity", dq_attrib, e2b_note="G.k.4.r.1a/1b: Dose (number / unit)")
 
-            # G.k.7.r Cleaned Indications
+            # G.k.7.r Cleaned Indications (+ MedDRA G.k.7.r.2a/b)
             for ind in drug.g_k_7_r_indications:
-                ind_txt = ind.indication_en or ind.indication_ko or ind.verbatim or ind.meddra_pt_name
-                if not ind_txt:
+                ind_txt = ind.indication_en or ind.indication_ko or ind.verbatim or ind.meddra_llt_name or ind.meddra_pt_name
+                ind_code = ind.meddra_llt_code or ind.meddra_pt_code
+                if not ind_txt and not ind_code:
                     continue
                 inb = _el(sadm, "inboundRelationship", {"typeCode": "RSON"})
                 ind_obs = _el(inb, "observation", {"classCode": "OBS", "moodCode": "EVN"})
                 _el(ind_obs, "code", {"code": "19", "codeSystem": OID_OBSERVATION_CODE, "displayName": "indication"})
-                val_el = _el(ind_obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
-                _el(
-                    val_el,
-                    "originalText",
-                    text=ind_txt,
-                    e2b_note="G.k.7.r.1: Indication as Reported by the Primary Source",
-                )
+                if ind_code:
+                    ind_attrib = {f"{{{XSI_NS}}}type": "CE", "code": ind_code, "codeSystem": OID_MEDDRA}
+                    if ind.meddra_version:
+                        ind_attrib["codeSystemVersion"] = ind.meddra_version
+                    if ind.meddra_llt_name or ind.meddra_pt_name:
+                        ind_attrib["displayName"] = ind.meddra_llt_name or ind.meddra_pt_name or ""
+                    val_el = _el(ind_obs, "value", ind_attrib)
+                else:
+                    val_el = _el(ind_obs, "value", {f"{{{XSI_NS}}}type": "CE", "nullFlavor": "NI"})
+                if ind_txt:
+                    _el(
+                        val_el,
+                        "originalText",
+                        text=ind_txt,
+                        e2b_note="G.k.7.r.1: Indication as Reported by the Primary Source",
+                    )
+                _cmt(ind_obs, "G.k.7.r.2a/G.k.7.r.2b: MedDRA Version & Code for Indication")
 
             # G.k.8 Action Taken
             if drug.g_k_8_action_taken:

@@ -111,10 +111,14 @@ class MedicalHistoryItem(BaseModel):
     condition_verbatim: Optional[str] = None
     condition_ko: Optional[str] = None
     condition_en: Optional[str] = None
+    meddra_version: Optional[str] = None
     meddra_llt_name: Optional[str] = None
+    meddra_llt_name_ko: Optional[str] = None
     meddra_llt_code: Optional[str] = None
     meddra_pt_name: Optional[str] = None
+    meddra_pt_name_ko: Optional[str] = None
     meddra_pt_code: Optional[str] = None
+    meddra_soc_name: Optional[str] = None
     start_date: Optional[str] = Field(default=None, description="Normalized E2B date (YYYYMMDD/YYYYMM/YYYY)")
     start_date_raw: Optional[str] = Field(default=None, description="Original partial date for MRR (e.g., 2013-uk-uk)")
     end_date: Optional[str] = None
@@ -168,14 +172,18 @@ class MedDRACandidate(BaseModel):
 
 
 class MedDRACoding(BaseModel):
-    """MedDRA coding block for an adverse event."""
+    """MedDRA coding block for an adverse event (E.i.2.1a/b)."""
 
     version: Optional[str] = None
     selected_llt_name: Optional[str] = None
+    selected_llt_name_ko: Optional[str] = None
     selected_llt_code: Optional[str] = None
     selected_pt_name: Optional[str] = None
+    selected_pt_name_ko: Optional[str] = None
     selected_pt_code: Optional[str] = None
+    soc_code: Optional[str] = None
     soc_name: Optional[str] = None
+    soc_name_ko: Optional[str] = None
     candidates: list[MedDRACandidate] = Field(default_factory=list)
     coding_source: Literal["llm_suggested", "reviewer_manual", "local_dictionary"] = "llm_suggested"
     verified_by_reviewer: bool = False
@@ -244,6 +252,14 @@ class TestResultItem(BaseModel):
     id: str = Field(default="lab-1")
     f_r_1_test_date: Optional[str] = None
     f_r_2_1_test_name: Optional[str] = None
+    meddra_version: Optional[str] = None
+    meddra_llt_name: Optional[str] = None
+    meddra_llt_name_ko: Optional[str] = None
+    meddra_llt_code: Optional[str] = None
+    meddra_pt_name: Optional[str] = None
+    meddra_pt_name_ko: Optional[str] = None
+    meddra_pt_code: Optional[str] = None
+    meddra_soc_name: Optional[str] = None
     f_r_3_2_result_value: Optional[str] = None
     f_r_3_3_result_unit: Optional[str] = None
     f_r_3_4_unstructured_result: Optional[str] = None
@@ -282,8 +298,14 @@ class DrugIndication(BaseModel):
     verbatim: Optional[str] = None
     indication_ko: Optional[str] = None
     indication_en: Optional[str] = None
+    meddra_version: Optional[str] = None
+    meddra_llt_name: Optional[str] = None
+    meddra_llt_name_ko: Optional[str] = None
+    meddra_llt_code: Optional[str] = None
     meddra_pt_name: Optional[str] = None
+    meddra_pt_name_ko: Optional[str] = None
     meddra_pt_code: Optional[str] = None
+    meddra_soc_name: Optional[str] = None
 
 
 class DrugReactionAssessment(BaseModel):

@@ -1,6 +1,12 @@
-import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import type { CaseRecord, MedicalHistoryItem, ReporterInfo } from '../../types/case';
+import React, { useState } from 'react';
+import { Plus, Search, Trash2 } from 'lucide-react';
+import type {
+  CaseRecord,
+  MedDRASearchItem,
+  MedicalHistoryItem,
+  ReporterInfo,
+} from '../../types/case';
+import { MedDRABrowserModal } from '../MedDRABrowserModal';
 
 interface CasePatientTabProps {
   caseRecord: CaseRecord;
@@ -16,6 +22,7 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
   const sr = e2b.safety_report;
   const st = e2b.study;
   const pt = e2b.patient;
+  const [meddraMhIdx, setMeddraMhIdx] = useState<number | null>(null);
 
   const updateE2B = (patch: Partial<CaseRecord['e2b']>) => {
     onChange({ ...caseRecord, e2b: { ...e2b, ...patch } });
@@ -508,92 +515,196 @@ export const CasePatientTab: React.FC<CasePatientTabProps> = ({ caseRecord, onCh
               <Plus className="h-3.5 w-3.5" /> 병력 추가
             </button>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-3">
             {pt.d_7_1_r_medical_history.map((mh, idx) => (
-              <div key={mh.id || idx} className="grid gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 sm:grid-cols-12">
-                <div className="sm:col-span-3">
-                  <input
-                    className={inputCls}
-                    value={mh.condition_verbatim ?? mh.condition_ko ?? mh.condition_en ?? ''}
-                    placeholder="병력명 / 질환명"
-                    onChange={(e) =>
-                      updateHistory(idx, {
-                        condition_verbatim: e.target.value || null,
-                        condition_ko: e.target.value || null,
-                      })
-                    }
-                  />
+              <div
+                key={mh.id || idx}
+                className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3"
+              >
+                <div className="grid gap-2 sm:grid-cols-12">
+                  <div className="sm:col-span-3">
+                    <input
+                      className={inputCls}
+                      value={mh.condition_verbatim ?? mh.condition_ko ?? mh.condition_en ?? ''}
+                      placeholder="병력명 / 질환명"
+                      onChange={(e) =>
+                        updateHistory(idx, {
+                          condition_verbatim: e.target.value || null,
+                          condition_ko: e.target.value || null,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <select
+                      className={inputCls}
+                      value={mh.continuing === null ? '' : mh.continuing ? 'true' : 'false'}
+                      onChange={(e) =>
+                        updateHistory(idx, {
+                          continuing: e.target.value === '' ? null : e.target.value === 'true',
+                        })
+                      }
+                    >
+                      <option value="">진행여부 미기재</option>
+                      <option value="true">현병력 (진행중)</option>
+                      <option value="false">과거병력 (종료)</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      className={inputCls}
+                      value={mh.start_date_raw ?? mh.start_date ?? ''}
+                      placeholder="시작일 (YYYY-MM-DD)"
+                      onChange={(e) =>
+                        updateHistory(idx, {
+                          start_date_raw: e.target.value || null,
+                          start_date: e.target.value.replace(/\D/g, '') || null,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      className={inputCls}
+                      value={mh.end_date_raw ?? mh.end_date ?? ''}
+                      placeholder="종료일 (미기재)"
+                      onChange={(e) =>
+                        updateHistory(idx, {
+                          end_date_raw: e.target.value || null,
+                          end_date: e.target.value.replace(/\D/g, '') || null,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      className={inputCls}
+                      value={mh.comment ?? ''}
+                      placeholder="비고"
+                      onChange={(e) => updateHistory(idx, { comment: e.target.value || null })}
+                    />
+                  </div>
+                  <div className="sm:col-span-1 flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateE2B({
+                          patient: {
+                            ...pt,
+                            d_7_1_r_medical_history: pt.d_7_1_r_medical_history.filter(
+                              (_, i) => i !== idx,
+                            ),
+                          },
+                        })
+                      }
+                      className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      title="병력 삭제"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="sm:col-span-2">
-                  <select
-                    className={inputCls}
-                    value={mh.continuing === null ? '' : mh.continuing ? 'true' : 'false'}
-                    onChange={(e) =>
-                      updateHistory(idx, {
-                        continuing: e.target.value === '' ? null : e.target.value === 'true',
-                      })
-                    }
-                  >
-                    <option value="">진행여부 미기재</option>
-                    <option value="true">현병력 (진행중)</option>
-                    <option value="false">과거병력 (종료)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    className={inputCls}
-                    value={mh.start_date_raw ?? mh.start_date ?? ''}
-                    placeholder="시작일 (YYYY-MM-DD)"
-                    onChange={(e) =>
-                      updateHistory(idx, {
-                        start_date_raw: e.target.value || null,
-                        start_date: e.target.value.replace(/\D/g, '') || null,
-                      })
-                    }
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    className={inputCls}
-                    value={mh.end_date_raw ?? mh.end_date ?? ''}
-                    placeholder="종료일 (미기재)"
-                    onChange={(e) =>
-                      updateHistory(idx, {
-                        end_date_raw: e.target.value || null,
-                        end_date: e.target.value.replace(/\D/g, '') || null,
-                      })
-                    }
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <input
-                    className={inputCls}
-                    value={mh.comment ?? ''}
-                    placeholder="비고"
-                    onChange={(e) => updateHistory(idx, { comment: e.target.value || null })}
-                  />
-                </div>
-                <div className="sm:col-span-1 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateE2B({
-                        patient: {
-                          ...pt,
-                          d_7_1_r_medical_history: pt.d_7_1_r_medical_history.filter((_, i) => i !== idx),
-                        },
-                      })
-                    }
-                    className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+
+                {/* MedDRA coding bar for Medical History (D.7.1.r.1a/b) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMeddraMhIdx(idx)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-3 py-1.5 text-[14px] font-bold text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                      MedDRA 검색 (D.7.1.r)
+                    </button>
+                    {mh.meddra_llt_code ? (
+                      <span className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1 text-[14px] font-semibold text-emerald-900 ring-1 ring-emerald-200">
+                        <span className="font-mono font-bold text-emerald-800">
+                          {mh.meddra_llt_code}
+                        </span>
+                        <span>|</span>
+                        <span>
+                          {mh.meddra_llt_name || mh.meddra_llt_name_ko || 'LLT'}
+                          {mh.meddra_llt_name_ko && mh.meddra_llt_name
+                            ? ` (${mh.meddra_llt_name_ko})`
+                            : ''}
+                        </span>
+                        {mh.meddra_pt_name && (
+                          <>
+                            <span className="text-emerald-600">→</span>
+                            <span className="font-bold">
+                              PT: {mh.meddra_pt_name}
+                              {mh.meddra_pt_name_ko ? ` (${mh.meddra_pt_name_ko})` : ''}
+                            </span>
+                          </>
+                        )}
+                        {mh.meddra_version && (
+                          <span className="rounded bg-white/80 px-1.5 py-0.5 text-[12.5px] font-mono text-slate-600">
+                            v{mh.meddra_version}
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-[13.5px] text-slate-500">
+                        MedDRA 미코딩 (선택 사항 · 검색 버튼으로 LLT/PT 매핑)
+                      </span>
+                    )}
+                  </div>
+                  {mh.meddra_llt_code && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateHistory(idx, {
+                          meddra_version: null,
+                          meddra_llt_code: null,
+                          meddra_llt_name: null,
+                          meddra_llt_name_ko: null,
+                          meddra_pt_code: null,
+                          meddra_pt_name: null,
+                          meddra_pt_name_ko: null,
+                          meddra_soc_name: null,
+                        })
+                      }
+                      className="text-[13px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      코딩 해제
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         </div>
       </section>
+
+      <MedDRABrowserModal
+        open={meddraMhIdx !== null}
+        targetLabel={
+          meddraMhIdx !== null ? `환자 병력 #${meddraMhIdx + 1} (D.7.1.r)` : '환자 병력 (D.7.1.r)'
+        }
+        initialQuery={
+          meddraMhIdx !== null
+            ? pt.d_7_1_r_medical_history[meddraMhIdx]?.condition_en ||
+              pt.d_7_1_r_medical_history[meddraMhIdx]?.condition_ko ||
+              pt.d_7_1_r_medical_history[meddraMhIdx]?.condition_verbatim ||
+              ''
+            : ''
+        }
+        onSelect={(item: MedDRASearchItem) => {
+          if (meddraMhIdx === null) return;
+          updateHistory(meddraMhIdx, {
+            meddra_version: item.version,
+            meddra_llt_code: item.llt_code,
+            meddra_llt_name: item.llt_name_en,
+            meddra_llt_name_ko: item.llt_name_ko,
+            meddra_pt_code: item.pt_code,
+            meddra_pt_name: item.pt_name_en,
+            meddra_pt_name_ko: item.pt_name_ko,
+            meddra_soc_name: item.primary_soc_name_en,
+          });
+          setMeddraMhIdx(null);
+        }}
+        onClose={() => setMeddraMhIdx(null)}
+      />
     </div>
   );
 };

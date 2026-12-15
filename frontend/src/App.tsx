@@ -21,12 +21,14 @@ import {
   EyeOff,
   Trash2,
   X,
+  Database,
 } from 'lucide-react';
 import { api } from './api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
 import { IcsrValidityBanner } from './components/IcsrValidityBanner';
 import { SourceTextDrawer } from './components/SourceTextDrawer';
 import { AISettingsModal } from './components/AISettingsModal';
+import { MedDRABrowserModal } from './components/MedDRABrowserModal';
 import { CasePatientTab } from './components/tabs/CasePatientTab';
 import { DrugsTab } from './components/tabs/DrugsTab';
 import { EventsLabsTab } from './components/tabs/EventsLabsTab';
@@ -44,6 +46,7 @@ export default function App() {
   const [parseTab, setParseTab] = useState<ParseSubTab>('patient');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [meddraLookupOpen, setMeddraLookupOpen] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [busyMessage, setBusyMessage] = useState('');
@@ -336,6 +339,25 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMeddraLookupOpen(true)}
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-[14.5px] font-semibold transition cursor-pointer ${
+                  systemStatus?.meddra_available
+                    ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100'
+                }`}
+                title={
+                  systemStatus?.meddra_message ||
+                  '오프라인 로컬 MedDRA DB 상태 확인 및 용어 검색'
+                }
+              >
+                <Database className="h-4 w-4" />
+                {systemStatus?.meddra_available
+                  ? `MedDRA ${systemStatus.meddra_active_version || '29.1'}`
+                  : 'MedDRA DB 미적재'}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setAiSettingsOpen(true)}
@@ -876,6 +898,13 @@ export default function App() {
         open={aiSettingsOpen}
         onClose={() => setAiSettingsOpen(false)}
         onSaved={refreshSystemStatus}
+      />
+
+      {/* Offline Local MedDRA Browser (Quick Lookup Mode) */}
+      <MedDRABrowserModal
+        open={meddraLookupOpen}
+        targetLabel="오프라인 MedDRA 용어 조회 (읽기 전용)"
+        onClose={() => setMeddraLookupOpen(false)}
       />
     </div>
   );

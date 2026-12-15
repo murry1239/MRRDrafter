@@ -51,6 +51,17 @@ function deriveDefaultAeTerms(c: CaseRecord): string {
   return out.join(', ');
 }
 
+function deriveConfirmedMeddraPts(c: CaseRecord): string {
+  const out: string[] = [];
+  for (const rx of c.e2b.reactions) {
+    const pt = rx.meddra.verified_by_reviewer ? rx.meddra.selected_pt_name : null;
+    if (pt && pt.trim() && !out.includes(pt.trim())) {
+      out.push(pt.trim());
+    }
+  }
+  return out.join(', ');
+}
+
 export const Literature4MRRSection: React.FC<Props> = ({
   caseRecord,
   systemStatus,
@@ -74,6 +85,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
   const [aeTerms, setAeTerms] = useState<string>(
     pm.ae_terms && pm.ae_terms.length > 0 ? pm.ae_terms.join(', ') : deriveDefaultAeTerms(caseRecord),
   );
+  const [aeTermsTouched, setAeTermsTouched] = useState<boolean>(false);
   const [dateFrom, setDateFrom] = useState<string>(pm.date_from || fiveYearsAgoStr);
   const [dateTo, setDateTo] = useState<string>(pm.date_to || todayStr);
   const [freeFullText, setFreeFullText] = useState<boolean>(true);
@@ -88,12 +100,21 @@ export const Literature4MRRSection: React.FC<Props> = ({
     (pm.selected_numbers || []).join(', '),
   );
 
+  const confirmedMeddraPts = deriveConfirmedMeddraPts(caseRecord);
+
   // When systemStatus finishes loading and an API key exists, default aiMode to 'translate' unless user changed it
   useEffect(() => {
     if (!aiModeTouched && !pm.ai_mode && systemStatus?.has_active_api_key && aiMode === 'none') {
       setAiMode('translate');
     }
   }, [systemStatus?.has_active_api_key, aiModeTouched, pm.ai_mode, aiMode]);
+
+  // Auto-suggest confirmed AE MedDRA PT (EN) when reviewer confirms MedDRA coding and hasn't manually edited aeTerms
+  useEffect(() => {
+    if (confirmedMeddraPts && !aeTermsTouched && !(pm.ae_terms && pm.ae_terms.length > 0)) {
+      setAeTerms(confirmedMeddraPts);
+    }
+  }, [confirmedMeddraPts, aeTermsTouched, pm.ae_terms]);
 
   // Clamp maxResults to 50 when switching to Consensus
   const handleChangeSearchSource = (next: LiteratureSearchSource) => {
@@ -122,6 +143,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
         ? curPm.ae_terms.join(', ')
         : deriveDefaultAeTerms(caseRecord),
     );
+    setAeTermsTouched(false);
     setDateFrom(curPm.date_from || fiveYearsAgoStr);
     setDateTo(curPm.date_to || todayStr);
     setNumbersInput((curPm.selected_numbers || []).join(', '));
@@ -327,13 +349,31 @@ export const Literature4MRRSection: React.FC<Props> = ({
         </div>
 
         <div className="md:col-span-5">
-          <label className="block text-[14.5px] font-semibold text-slate-700 mb-1.5">
-            이상사례명 (의심약물과 조합 · 쉼표로 동의어 구분)
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="block text-[14.5px] font-semibold text-slate-700">
+              이상사례명 (의심약물과 조합 · 쉼표로 동의어 구분)
+            </label>
+            {confirmedMeddraPts && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAeTerms(confirmedMeddraPts);
+                  setAeTermsTouched(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[13px] font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                title="확정된 MedDRA 영문 PT를 이상사례 문헌검색 키워드로 반영합니다."
+              >
+                MedDRA PT 추천: {confirmedMeddraPts}
+              </button>
+            )}
+          </div>
           <input
             type="text"
             value={aeTerms}
-            onChange={(e) => setAeTerms(e.target.value)}
+            onChange={(e) => {
+              setAeTermsTouched(true);
+              setAeTerms(e.target.value);
+            }}
             placeholder="예: Vasovagal syncope, chest pain"
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900"
           />

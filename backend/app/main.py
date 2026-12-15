@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes_cases import router as cases_router
 from app.api.routes_export import router as export_router
+from app.api.routes_meddra import router as meddra_router
 from app.api.routes_pubmed import router as pubmed_router
 from app.api.routes_settings import router as settings_router
 from app.config import get_settings
@@ -24,7 +25,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="MRRDrafter_0.2 API",
-        description="Zero-AI Local CDMS SAE (PDF/Excel) -> ICH E2B(R3) XML & PV08B-V03 MRR (.docx) + Literature-Only AI Translation",
+        description="Zero-AI Local CDMS SAE (PDF/Excel) -> ICH E2B(R3) XML & PV08B-V03 MRR (.docx) + Offline MedDRA 29.1 + Literature-Only AI Translation",
         version="0.2.0",
     )
 
@@ -46,6 +47,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(cases_router)
+    app.include_router(meddra_router)
     app.include_router(pubmed_router)
     app.include_router(export_router)
     app.include_router(settings_router)

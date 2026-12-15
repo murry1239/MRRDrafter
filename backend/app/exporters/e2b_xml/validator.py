@@ -86,15 +86,31 @@ def validate_case_for_e2b_r3(case: CaseRecord) -> ExportValidationResult:
                 "E2B-E.i.2.1b",
                 f"e2b.reactions[{idx}].meddra",
                 "warning",
-                f"이상사례 #{idx+1}의 MedDRA 숫자 코드(LLT/PT code)가 미기재되어 XML에 nullFlavor='NI' 및 originalText로 출력됩니다.",
+                f"이상사례 #{idx+1}의 MedDRA LLT 8자리 코드(E.i.2.1b)가 미코딩 상태입니다. 🔍 MedDRA 검색으로 코딩 후 XML을 생성하세요.",
             )
-        elif not rx.meddra.verified_by_reviewer:
-            add(
-                "E2B-E.i.2.1b-VER",
-                f"e2b.reactions[{idx}].meddra.verified_by_reviewer",
-                "warning",
-                f"이상사례 #{idx+1}의 MedDRA 코딩이 아직 '검토자 확인 완료'로 체크되지 않았습니다.",
-            )
+        else:
+            code_to_check = rx.meddra.selected_llt_code or rx.meddra.selected_pt_code or ""
+            if not re.fullmatch(r"\d{8}", code_to_check.strip()):
+                add(
+                    "E2B-E.i.2.1b-FMT",
+                    f"e2b.reactions[{idx}].meddra.selected_llt_code",
+                    "warning",
+                    f"이상사례 #{idx+1}의 MedDRA 코드('{code_to_check}')가 표준 8자리 숫자가 아닙니다.",
+                )
+            if not rx.meddra.version:
+                add(
+                    "E2B-E.i.2.1a",
+                    f"e2b.reactions[{idx}].meddra.version",
+                    "warning",
+                    f"이상사례 #{idx+1}의 MedDRA 버전(E.i.2.1a, 예: 29.1)이 미기재되었습니다.",
+                )
+            if not rx.meddra.verified_by_reviewer:
+                add(
+                    "E2B-E.i.2.1b-VER",
+                    f"e2b.reactions[{idx}].meddra.verified_by_reviewer",
+                    "warning",
+                    f"이상사례 #{idx+1}의 MedDRA 코딩이 아직 '검토자 확인 완료'로 체크되지 않았습니다.",
+                )
         if rx.e_i_4_start_date and not _is_valid_e2b_date(rx.e_i_4_start_date):
             add("E2B-E.i.4-FMT", f"e2b.reactions[{idx}].e_i_4_start_date", "error", f"이상사례 #{idx+1} 발현일 형식 오류('{rx.e_i_4_start_date}').")
         elif not rx.e_i_4_start_date:

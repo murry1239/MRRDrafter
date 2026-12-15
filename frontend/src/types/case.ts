@@ -93,10 +93,14 @@ export interface MedicalHistoryItem {
   condition_verbatim: string | null;
   condition_ko: string | null;
   condition_en: string | null;
+  meddra_version?: string | null;
   meddra_llt_name: string | null;
+  meddra_llt_name_ko?: string | null;
   meddra_llt_code: string | null;
   meddra_pt_name: string | null;
+  meddra_pt_name_ko?: string | null;
   meddra_pt_code: string | null;
+  meddra_soc_name?: string | null;
   start_date: string | null;
   start_date_raw: string | null;
   end_date: string | null;
@@ -138,10 +142,14 @@ export interface MedDRACandidate {
 export interface MedDRACoding {
   version: string | null;
   selected_llt_name: string | null;
+  selected_llt_name_ko?: string | null;
   selected_llt_code: string | null;
   selected_pt_name: string | null;
+  selected_pt_name_ko?: string | null;
   selected_pt_code: string | null;
+  soc_code?: string | null;
   soc_name: string | null;
+  soc_name_ko?: string | null;
   candidates: MedDRACandidate[];
   coding_source: 'llm_suggested' | 'reviewer_manual' | 'local_dictionary';
   verified_by_reviewer: boolean;
@@ -179,6 +187,14 @@ export interface TestResultItem {
   id: string;
   f_r_1_test_date: string | null;
   f_r_2_1_test_name: string | null;
+  meddra_version?: string | null;
+  meddra_llt_name?: string | null;
+  meddra_llt_name_ko?: string | null;
+  meddra_llt_code?: string | null;
+  meddra_pt_name?: string | null;
+  meddra_pt_name_ko?: string | null;
+  meddra_pt_code?: string | null;
+  meddra_soc_name?: string | null;
   f_r_3_2_result_value: string | null;
   f_r_3_3_result_unit: string | null;
   f_r_3_4_unstructured_result: string | null;
@@ -209,8 +225,14 @@ export interface DrugIndication {
   verbatim: string | null;
   indication_ko: string | null;
   indication_en: string | null;
+  meddra_version?: string | null;
+  meddra_llt_name?: string | null;
+  meddra_llt_name_ko?: string | null;
+  meddra_llt_code?: string | null;
   meddra_pt_name: string | null;
+  meddra_pt_name_ko?: string | null;
   meddra_pt_code: string | null;
+  meddra_soc_name?: string | null;
 }
 
 export interface DrugReactionAssessment {
@@ -396,6 +418,88 @@ export interface SystemStatus {
   pubmed_email_configured: boolean;
   consensus_api_key_configured?: boolean;
   custom_mrr_template_active: boolean;
+  meddra_available?: boolean;
+  meddra_active_version?: string | null;
+  meddra_llt_count?: number;
+  meddra_message?: string;
+}
+
+export interface MedDRAVersionInfo {
+  version: string;
+  languages: string;
+  loaded_at: string;
+  llt_count: number;
+  pt_count: number;
+  soc_count: number;
+  is_active: boolean;
+}
+
+export interface MedDRAStatusResponse {
+  available: boolean;
+  db_path: string;
+  active_version: string | null;
+  languages: string | null;
+  llt_count: number;
+  pt_count: number;
+  soc_count: number;
+  versions: MedDRAVersionInfo[];
+  message: string;
+}
+
+export interface MedDRASearchItem {
+  version: string;
+  llt_code: string;
+  llt_name_en: string;
+  llt_name_ko: string;
+  llt_currency: 'Y' | 'N' | string;
+  pt_code: string;
+  pt_name_en: string;
+  pt_name_ko: string;
+  primary_soc_code: string;
+  primary_soc_name_en: string;
+  primary_soc_name_ko: string;
+}
+
+export interface MedDRASearchResponse {
+  available: boolean;
+  version: string | null;
+  query: string;
+  current_only: boolean;
+  total: number;
+  items: MedDRASearchItem[];
+  message: string | null;
+}
+
+export interface MedDRAHierarchyPath {
+  pt_code: string;
+  pt_name_en: string;
+  pt_name_ko: string;
+  hlt_code: string;
+  hlt_name_en: string;
+  hlt_name_ko: string;
+  hlgt_code: string;
+  hlgt_name_en: string;
+  hlgt_name_ko: string;
+  soc_code: string;
+  soc_name_en: string;
+  soc_name_ko: string;
+  soc_abbrev: string;
+  primary_soc_fg: 'Y' | 'N' | string;
+}
+
+export interface MedDRAHierarchyResponse {
+  available: boolean;
+  version: string;
+  pt_code: string;
+  pt_name_en: string;
+  pt_name_ko: string;
+  paths: MedDRAHierarchyPath[];
+  llts: Array<{
+    llt_code: string;
+    llt_name_en: string;
+    llt_name_ko: string;
+    llt_currency: string;
+  }>;
 }
 
 export type AIProviderId = 'gemini' | 'openai' | 'anthropic' | 'mock';

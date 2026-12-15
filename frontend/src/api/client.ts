@@ -4,6 +4,9 @@ import type {
   AISettingsResponse,
   CaseRecord,
   ExportValidationResult,
+  MedDRAHierarchyResponse,
+  MedDRASearchResponse,
+  MedDRAStatusResponse,
   SystemStatus,
 } from '../types/case';
 
@@ -37,6 +40,32 @@ export const api = {
   async getSystemStatus(): Promise<SystemStatus> {
     const resp = await fetch(`${API_BASE}/api/cases/system-status`);
     return handleResponse<SystemStatus>(resp);
+  },
+
+  async getMedDRAStatus(): Promise<MedDRAStatusResponse> {
+    const resp = await fetch(`${API_BASE}/api/meddra/status`);
+    return handleResponse<MedDRAStatusResponse>(resp);
+  },
+
+  async searchMedDRA(params: {
+    q: string;
+    version?: string;
+    current_only?: boolean;
+    limit?: number;
+  }): Promise<MedDRASearchResponse> {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.version) qs.set('version', params.version);
+    qs.set('current_only', String(params.current_only ?? true));
+    qs.set('limit', String(params.limit ?? 30));
+    const resp = await fetch(`${API_BASE}/api/meddra/search?${qs.toString()}`);
+    return handleResponse<MedDRASearchResponse>(resp);
+  },
+
+  async getMedDRAHierarchy(ptCode: string, version?: string): Promise<MedDRAHierarchyResponse> {
+    const qs = version ? `?version=${encodeURIComponent(version)}` : '';
+    const resp = await fetch(`${API_BASE}/api/meddra/hierarchy/${encodeURIComponent(ptCode)}${qs}`);
+    return handleResponse<MedDRAHierarchyResponse>(resp);
   },
 
   async getAISettings(): Promise<AISettingsResponse> {

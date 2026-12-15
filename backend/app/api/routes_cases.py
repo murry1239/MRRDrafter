@@ -33,11 +33,13 @@ class ApprovalPayload(BaseModel):
 @router.get("/system-status")
 async def get_system_status() -> dict:
     from app.api.routes_pubmed import _resolve_consensus_api_key
+    from app.services.meddra_service import get_meddra_status
     from app.storage.ai_settings import resolve_effective_llm_config
 
     cfg = get_settings()
     eff_provider, eff_model, eff_key, eff_source = resolve_effective_llm_config(cfg)
     has_key = bool(eff_key)
+    meddra = get_meddra_status()
     return {
         "app": "MRRDrafter_0.2",
         "parsing_mode": "zero_ai_zero_pii_local",
@@ -50,6 +52,10 @@ async def get_system_status() -> dict:
         "pubmed_email_configured": bool(cfg.ncbi_email),
         "consensus_api_key_configured": bool(_resolve_consensus_api_key()),
         "custom_mrr_template_active": bool(cfg.custom_mrr_template_path.strip()),
+        "meddra_available": bool(meddra.get("available")),
+        "meddra_active_version": meddra.get("active_version"),
+        "meddra_llt_count": int(meddra.get("llt_count") or 0),
+        "meddra_message": meddra.get("message") or "",
     }
 
 

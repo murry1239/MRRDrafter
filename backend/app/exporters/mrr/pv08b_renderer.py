@@ -219,7 +219,8 @@ def build_mrr_filename(case: CaseRecord) -> str:
     ae_seq = (e2b.safety_report.ae_sequence_no or "00").strip()
     rx = e2b.reactions[0] if e2b.reactions else None
     ae_en = (
-        (rx.term_en if rx else None)
+        (rx.meddra.selected_pt_name if (rx and rx.meddra.verified_by_reviewer and rx.meddra.selected_pt_name) else None)
+        or (rx.term_en if rx else None)
         or (rx.meddra.selected_pt_name if rx else None)
         or (rx.e_i_1_1a_verbatim_term if rx else None)
         or "SAE"
@@ -285,7 +286,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         if is_fu and sr.followup_number:
             _replace_text_after_last_checkbox(
                 t0.rows[0].cells[0].paragraphs[0],
-                f" Follow up ( {sr.followup_number} )",
+                f" Follow up ({sr.followup_number})",
             )
 
     aware_sponsor = sr.sponsor_awareness_date or sr.investigator_awareness_date or sr.c_1_4_first_received_date
@@ -302,7 +303,8 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     _set_cell_simple_text(t0.rows[2].cells[2], subj_disp)
 
     ae_en = (
-        (rx.term_en if rx else None)
+        (rx.meddra.selected_pt_name if (rx and rx.meddra.verified_by_reviewer and rx.meddra.selected_pt_name) else None)
+        or (rx.term_en if rx else None)
         or (rx.meddra.selected_pt_name if rx else None)
         or (rx.e_i_1_1a_verbatim_term if rx else None)
         or "미기재"
