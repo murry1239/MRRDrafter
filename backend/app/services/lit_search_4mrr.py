@@ -217,6 +217,14 @@ async def search_pubmed_4mrr(
     if ncbi_api_key:
         params_base["api_key"] = ncbi_api_key
 
+    log_egress(
+        "pubmed/eutils.ncbi.nlm.nih.gov",
+        "pubmed_search",
+        items=len(drug_terms) + len(ae_terms),
+        chars=len(query),
+        note="esearch+efetch",
+    )
+
     async with httpx.AsyncClient(timeout=30.0, headers=HEADERS) as client:
         r_es = await client.get(
             f"{EUTILS}/esearch.fcgi",
@@ -230,6 +238,8 @@ async def search_pubmed_4mrr(
 
         articles: list[PubMedArticle] = []
         for start in range(0, len(id_list), 100):
+            if start > 0 and not ncbi_api_key:
+                await asyncio.sleep(0.35)
             batch_ids = id_list[start : start + 100]
             r_ef = await client.get(
                 f"{EUTILS}/efetch.fcgi",
@@ -634,6 +644,14 @@ async def search_consensus_4mrr(
         "User-Agent": HEADERS["User-Agent"],
     }
 
+    log_egress(
+        "consensus/api.consensus.app",
+        "consensus_search",
+        items=len(drug_terms) + len(ae_terms),
+        chars=len(query),
+        note="v1/search",
+    )
+
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(CONSENSUS_SEARCH_URL, headers=headers, params=params)
@@ -777,20 +795,22 @@ async def run_literature_search_4mrr(
 ) -> PubMedSearchResult:
     """Execute 문헌검색기4MRR single-source search (PubMed OR Consensus) + optional AI Korean translation (Zero-PII)."""
     default_drugs, default_aes = suggest_default_keywords_from_case(case)
-    drugs = validate_search_terms(_split_csv_terms(drug_terms) or default_drugs, case_id=case.case_id)
-    aes = validate_search_terms(_split_csv_terms(ae_terms) or default_aes, case_id=case.case_id)
+    drugs = validate_search_terms(_split_csv_terms(drug_terms) or default_drugs, case_id=case.case_id, case=case)
+    aes = validate_search_terms(_split_csv_terms(ae_terms) or default_aes, case_id=case.case_id, case=case)
     if not drugs:
         raise ValueError("의심약물명(또는 성분명)을 입력해 주세요.")
 
-    # Resolve exclusive single-source branch
+    # Resolve exclusive single-source branch (strictly whitelisted official APIs: PubMed OR Consensus)
     resolved_source: SearchSource = (
         search_source
         if search_source in ("pubmed", "consensus")
         else ("consensus" if site == "Consensus" else "pubmed")
     )
-    effective_site: SiteId = "Consensus" if resolved_source == "consensus" else (
-        site if site in ("PubMed", "KoreaMed", "RISS", "국회도서관") else "PubMed"
-    )
+    if resolved_source == "pubmed" and site not in ("PubMed", "Consensus"):
+        raise ValueError(
+            f"외부 전송 정책에 따라 '{site}' 스크래핑 경로는 비활성화되었습니다. 공식 API(PubMed 또는 Consensus)만 선택해 주세요."
+        )
+    effective_site: SiteId = "Consensus" if resolved_source == "consensus" else "PubMed"
 
     today = date.today()
     d_to = date_to or today
@@ -809,7 +829,7 @@ async def run_literature_search_4mrr(
         )
         articles = sort_and_number_articles(articles, preserve_order=True)
         source_status: Literal["live_pubmed", "live_consensus", "not_searched", "api_error"] = "live_consensus"
-    elif effective_site == "PubMed":
+    else:
         query, articles = await search_pubmed_4mrr(
             drugs,
             aes,
@@ -822,25 +842,6 @@ async def run_literature_search_4mrr(
         )
         articles = sort_and_number_articles(articles, preserve_order=False)
         source_status = "live_pubmed"
-    elif effective_site == "KoreaMed":
-        query, articles = await search_koreamed_4mrr(
-            drugs, aes, d_from.year, d_to.year, max_results=max_results
-        )
-        articles = sort_and_number_articles(articles, preserve_order=False)
-        source_status = "live_pubmed"
-    elif effective_site == "RISS":
-        query, articles = await search_riss_4mrr(
-            drugs, aes, d_from.year, d_to.year, max_results=max_results
-        )
-        articles = sort_and_number_articles(articles, preserve_order=False)
-        source_status = "live_pubmed"
-    elif effective_site == "국회도서관":
-        raise ValueError(
-            "국회도서관 자동 검색은 사용자 로컬 PC의 Edge/Chrome + Playwright 환경(LTR-ID 문헌검색기4MRR 단독 앱)에서 실행하거나, "
-            "웹 화면에서는 PubMed 또는 Consensus를 선택해 주세요."
-        )
-    else:
-        raise ValueError(f"지원하지 않는 문헌 검색 사이트입니다: {effective_site}")
 
     ai_model_used: Optional[str] = None
     ai_error: Optional[str] = None

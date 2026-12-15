@@ -23,9 +23,9 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="MRRDrafter_0.1 API",
-        description="CDMS SAE PDF -> ICH E2B(R3) Extraction, PubMed Evidence Screening, HITL Review, MRR (.docx) & E2B(R3) (.xml) Generator",
-        version="0.1.0",
+        title="MRRDrafter_0.2 API",
+        description="Zero-AI Local CDMS SAE (PDF/Excel) -> ICH E2B(R3) XML & PV08B-V03 MRR (.docx) + Literature-Only AI Translation",
+        version="0.2.0",
     )
 
     app.add_middleware(
@@ -52,7 +52,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "MRRDrafter_0.1"}
+        return {"status": "ok", "service": "MRRDrafter_0.2"}
 
     # Serve pre-built React frontend bundle directly from FastAPI so end-users do not need Node.js
     if STATIC_DIR.exists() and (STATIC_DIR / "index.html").exists():

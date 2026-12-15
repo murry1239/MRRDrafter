@@ -26,6 +26,9 @@ class OpenAIProvider(BaseLLMProvider):
         task_name: str = "",
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        from app.services.egress_guard import assert_llm_task_allowed
+
+        assert_llm_task_allowed(task_name, self.provider_name)
         response = await self._client.chat.completions.create(
             model=self.model_name,
             temperature=0.1,

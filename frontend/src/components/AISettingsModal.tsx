@@ -11,6 +11,8 @@ import {
   RefreshCw,
   PlugZap,
   Trash2,
+  ShieldCheck,
+  History,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type {
@@ -43,6 +45,23 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
   const [loadingModels, setLoadingModels] = useState(false);
   const [testResult, setTestResult] = useState<AIConnectionTestResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showEgressLog, setShowEgressLog] = useState(false);
+  const [egressLogs, setEgressLogs] = useState<
+    Array<{ ts: string; destination: string; task: string; items: number; chars: number; note: string }>
+  >([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+
+  const loadEgressLogs = async () => {
+    setLoadingLogs(true);
+    try {
+      const data = await api.getEgressLogs(20);
+      setEgressLogs(data.logs || []);
+    } catch {
+      setEgressLogs([]);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
 
   const loadSettings = async () => {
     setLoading(true);
@@ -67,6 +86,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
   useEffect(() => {
     if (open) {
       setTestResult(null);
+      setShowEgressLog(false);
       void loadSettings();
     }
   }, [open]);
@@ -384,6 +404,71 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                   )}
                 </div>
               )}
+
+              {/* Zero-PII & Literature-Only AI Policy Banner + Egress Audit Log */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-start gap-2 text-[14px] text-emerald-950">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                    <span>
+                      <strong>외부 AI 전송 제한 정책:</strong> 이 API 키는 오직{' '}
+                      <strong>문헌검색기4MRR의 공개 논문 초록 번역·요약</strong>과 연결 테스트에만 사용됩니다.
+                      SAE 원문·환자·사례 데이터는 로컬에서만 처리되며 외부 AI로 절대 전송되지 않습니다.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showEgressLog;
+                      setShowEgressLog(next);
+                      if (next) void loadEgressLogs();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[13.5px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    {showEgressLog ? '전송 감사 로그 닫기' : '외부 전송 감사 로그 보기'}
+                  </button>
+                </div>
+
+                {showEgressLog && (
+                  <div className="rounded-lg border border-emerald-200 bg-white p-2.5 text-[13px]">
+                    {loadingLogs ? (
+                      <div className="flex items-center gap-1.5 py-2 text-slate-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> 감사 로그 불러오는 중...
+                      </div>
+                    ) : egressLogs.length === 0 ? (
+                      <div className="py-1.5 text-slate-500">
+                        기록된 외부 전송 내역이 없습니다. (<code>backend/data/egress_log.jsonl</code>)
+                      </div>
+                    ) : (
+                      <div className="max-h-40 overflow-y-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="py-1 pr-2">시각 (UTC)</th>
+                              <th className="py-1 pr-2">목적지</th>
+                              <th className="py-1 pr-2">작업</th>
+                              <th className="py-1 text-right">건수/글자</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {egressLogs.map((rec, i) => (
+                              <tr key={i} className="border-b border-slate-100 text-slate-700">
+                                <td className="py-1 pr-2 font-mono text-[12px] whitespace-nowrap">{rec.ts}</td>
+                                <td className="py-1 pr-2 truncate max-w-[180px]">{rec.destination}</td>
+                                <td className="py-1 pr-2 font-mono text-[12px]">{rec.task}</td>
+                                <td className="py-1 text-right whitespace-nowrap">
+                                  {rec.items}건 / {rec.chars}자
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Quick All-3 API Key Issuance Links */}
               <div className="rounded-xl border border-slate-200 bg-white p-3.5">

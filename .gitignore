@@ -11,11 +11,13 @@ venv/
 .env
 .env.local
 
-# Local runtime data, user API settings & generated exports
+# Local runtime data, user API settings, audit logs & generated exports
+backend/data/
 backend/data/cases/
 backend/data/uploads/
 backend/data/exports/
 backend/data/ai_settings.json
+backend/data/egress_log.jsonl
 
 # Node / Frontend
 frontend/node_modules/

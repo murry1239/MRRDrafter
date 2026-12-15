@@ -41,5 +41,8 @@ class GeminiProvider(BaseLLMProvider):
         task_name: str = "",
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        from app.services.egress_guard import assert_llm_task_allowed
+
+        assert_llm_task_allowed(task_name, self.provider_name)
         raw = await asyncio.to_thread(self._call_sync, system_prompt, user_prompt)
         return parse_json_response(raw)

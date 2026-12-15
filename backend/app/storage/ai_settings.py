@@ -114,9 +114,15 @@ def load_ai_settings(settings: Optional[Settings] = None) -> StoredAISettings:
 
 
 def save_ai_settings(data: StoredAISettings, settings: Optional[Settings] = None) -> StoredAISettings:
+    import os
+
     path = _settings_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data.model_dump_json(indent=2), encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     return data
 
 
