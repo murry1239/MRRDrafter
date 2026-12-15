@@ -1,0 +1,10 @@
+# 영문 'Field | Value' 키-값 표 + 환자/AE/약물 표 형식 (테스트 모드 샘플 등)
+id: general_kv_en
+name: "영문 Field/Value 범용 SAE 양식"
+engine: general_english
+priority: 90
+detect:
+  # 표 머리글에 아래 토큰이 모두 들어 있는 표가 하나라도 있으면 일치 (공백/대소문자 무시)
+  table_headers_any:
+    - ["field", "value"]
+    - ["subjectid", "sex"]

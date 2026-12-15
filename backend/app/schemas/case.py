@@ -68,6 +68,12 @@ class CaseNarratives(BaseModel):
     case_narrative_ko: str = ""
     h_2_reporter_comments: Optional[str] = None
     h_4_sender_comments: Optional[str] = None
+    # 로컬 AI(Ollama)가 작성한 서술문 초안 — 사용자가 확인 후 채택해야 case_narrative_ko 에 반영됨
+    case_narrative_ko_ai: str = ""
+    case_narrative_en_ai: str = ""
+    narrative_mode: Optional[Literal["ai", "manual"]] = None  # 사용자가 선택한 작성 방식(로컬 AI 사용/미사용)
+    ai_narrative_model: Optional[str] = None
+    ai_narrative_warnings: list[str] = Field(default_factory=list)
 
 
 class ReviewMetadata(BaseModel):
@@ -76,6 +82,24 @@ class ReviewMetadata(BaseModel):
     reviewed_at: Optional[str] = None
     approved_for_export: bool = False
     reviewer_notes: Optional[str] = None
+
+
+class CoverageItem(BaseModel):
+    key: str
+    label: str
+    filled: bool = False
+    count: int = 0
+    required: bool = False
+
+
+class ParseReport(BaseModel):
+    """1단계 파싱 채움 현황 (사용된 양식 프로필 + 필수 항목 채움 여부)."""
+
+    profile_id: str = ""
+    profile_name: str = ""
+    coverage: list[CoverageItem] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CaseRecord(BaseModel):
@@ -87,6 +111,7 @@ class CaseRecord(BaseModel):
     medical_assessment: MedicalAssessment = Field(default_factory=MedicalAssessment)
     narratives: CaseNarratives = Field(default_factory=CaseNarratives)
     review_metadata: ReviewMetadata = Field(default_factory=ReviewMetadata)
+    parse_report: Optional[ParseReport] = None
 
 
 class ValidationIssue(BaseModel):

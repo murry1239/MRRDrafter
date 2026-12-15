@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     ncbi_tool_name: str = Field(default="MRRDrafter_0.2", alias="NCBI_TOOL_NAME")
     pubmed_max_results: int = Field(default=8, alias="PUBMED_MAX_RESULTS")
 
+    # 로컬 AI (Ollama) — 마지막 서술문(narrative) 단계에서만 사용. 주소는 본인 PC(127.0.0.1)만 허용.
+    ollama_base_url: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_BASE_URL")
+    ollama_model: str = Field(default="qwen3:4b-instruct", alias="OLLAMA_MODEL")  # 비사고(instruct) 모델 권장. ":cloud" 태그는 차단됨
+
     # Consensus Official REST API
     consensus_api_key: str = Field(default="", alias="CONSENSUS_API_KEY")
 

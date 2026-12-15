@@ -1,0 +1,109 @@
+# ID-LAS-P401 계열 SAE 보고서 (A~J 섹션 / ① Seriousness ~ ⑤ Outcome 범례 형식)
+# 새 과제가 이 양식과 같은 골격이면 detect 문구와 labels 만 바꿔 복제하면 된다.
+# 라벨 후보는 `py backend/tools/extract_layout.py out.json a.pdf b.pdf` 로 환자 값 없이 뽑는다.
+id: id_las_p401
+name: "ID-LAS-P401 SAE Report (A~J 섹션)"
+engine: label_form
+priority: 10
+detect:
+  text_markers:
+    min_hits: 4
+    markers: ["A. PROTOCOL INFORMATION", "B. REPORT INFORMATION", "C. SUBJECT INFORMATION", "D. SAE INFORMATION",
+              "E. STUDY MEDICATION STATUS", "RELEVANT TEST/LABORATORY FINDING", "PAST DRUG HISTORY"]
+
+# 키-값 라벨: 라벨 셀 오른쪽(없으면 아래)의 첫 비어있지 않은 셀이 값
+kv:
+  protocol_no:  ["Protocol No."]
+  product:      ["Investigational Product"]
+  institution:  ["Institution Name / No."]
+  report_type:  ["Report Type"]
+  report_code:  ["Report Code"]
+  subject_no:   ["Subject No."]
+  initials:     ["Subject Initials"]
+
+# 대상자 표(머리글 행 라벨 → 값 행 같은 열)
+subject_columns:
+  sex: ["Sex"]
+  birth: ["Date of Birth"]
+  age: ["Age"]
+  height: ["Height"]
+  weight: ["Weight"]
+  status: ["Status"]
+
+# 표 식별: 첫 두 행 합친 텍스트에 포함되어야 하는 문구(공백 무시)
+tables:
+  ae:            ["Adverse Event (provide clinical diagnosis"]
+  ae_legend:     ["Seriousness (SAE Criteria)"]       # AE 표 계속(다음 페이지) 영역의 끝 표지
+  study_drug:    ["Investigational Product", "Daily dose"]
+  concomitant:   ["Drug Name", "Tick if suspect"]
+  rescue_title:  ["RESCUE MEDICATION"]
+  lab:           ["Test Name", "Normal value range"]
+  past_drug:     ["Drug Name (as reported)"]
+  medical_hist:  ["Medical conditions"]
+  signature:     ["INVESTIGATOR"]
+
+# 열 이름 별칭(머리글 + 하위 머리글을 합쳐 열 이름을 만든 뒤 매칭, 공백/대소문자 무시)
+columns:
+  drug_name: ["drugname", "investigationalproduct", "investigatio nal product"]
+  start: ["start"]
+  end: ["end"]
+  units: ["units"]
+  daily_dose: ["dailydose"]
+  route: ["route"]
+  indication: ["indication"]
+  ongoing: ["tickifongoing"]
+  suspect_tick: ["tickifsuspect"]
+  suspected_to_event: ["suspectedtoevent"]
+  dechallenge: ["discontinu", "interrupt"]
+  lab_date: ["date"]
+  lab_name: ["testname"]
+  lab_unit: ["unit"]
+  lab_low: ["lowerlimit"]
+  lab_high: ["upperlimit"]
+  lab_result: ["results"]
+  lab_comment: ["comments"]
+  mh_name: ["medicalconditions"]
+  mh_start: ["startdate"]
+  mh_ongoing: ["ongoing"]
+  mh_end: ["enddate"]
+  mh_comment: ["comments"]
+
+# 키워드(공백·하이픈 제거 후 소문자 비교 — PDF 줄바꿈으로 단어가 끊겨도 매칭)
+vocab:
+  seriousness:
+    death: ["death", "resultsindeath"]
+    life_threatening: ["lifethreatening"]
+    hospitalization: ["hospitalization", "prolongation"]
+    disability: ["disability", "incapacity"]
+    congenital_anomaly: ["congenital", "birthdefect"]
+    other_medically_important: ["medicallyimportant", "medicallysignificant", "othermedical"]
+  intensity: {mild: "Mild", moderate: "Moderate", severe: "Severe"}
+  relationship:   # 순서 중요(긴 것 먼저)
+    - ["notrelated", "Not Related"]
+    - ["unrelated", "Not Related"]
+    - ["unlikely", "Unlikely"]
+    - ["possible", "Possible"]
+    - ["probable", "Probable"]
+    - ["certain", "Certain"]
+    - ["conditional", "Conditional"]
+    - ["unassessable", "Unassessable"]
+    - ["related", "Related"]
+  outcome:
+    - ["notrecovered", "3"]
+    - ["unresolved", "3"]
+    - ["recoveredwithsequel", "4"]
+    - ["recovering", "2"]
+    - ["resolving", "2"]
+    - ["recovered", "1"]
+    - ["resolved", "1"]
+    - ["fatal", "5"]
+    - ["death", "5"]
+    - ["unknown", "0"]
+  action:
+    - ["dosenotchanged", "4"]
+    - ["withdrawn", "1"]
+    - ["discontinu", "1"]
+    - ["reduced", "2"]
+    - ["increased", "3"]
+    - ["interrupt", "1"]
+    - ["notapplicable", "9"]

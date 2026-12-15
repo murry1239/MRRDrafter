@@ -49,6 +49,8 @@ from app.services.cdms_parser import (
     map_route_to_e2b_code,
     parse_cdms_9block_saer,
 )
+from app.services.label_form_parser import parse_label_form
+from app.services.layout_profiles import UnsupportedLayoutError, compute_coverage, detect_profile
 from app.services.llm.base import BaseLLMProvider
 from app.services.meddra_service import normalize_meddra_coding
 from app.services.pdf_parser import parse_sae_pdf_detailed
@@ -865,8 +867,9 @@ async def extract_case_from_pdf(
     if not pages:
         raise ValueError("PDF에서 텍스트 또는 표를 읽을 수 없습니다.")
 
-    is_cdms = is_cdms_9block_saer(pages)
-    if is_cdms:
+    extra_warnings: list[str] = []
+    profile = detect_profile(pages)  # 일치하는 양식이 없으면 UnsupportedLayoutError (빈 사례를 만들지 않음)
+    if profile.engine == "cdms_9block":
         e2b, medical_assessment, narratives = parse_cdms_9block_saer(pages, filename=filename)
         if e2b.reactions and e2b.reactions[0].term_en:
             ae_en = e2b.reactions[0].term_en
@@ -883,11 +886,25 @@ async def extract_case_from_pdf(
                     rationale=f"CDMS 원문 영문 표기([[{ae_en}]])와 직접 일치하는 후보 용어 (검토자 최종 확인 필요)",
                 )
             ]
-    else:
+    elif profile.engine == "label_form":
+        e2b, medical_assessment, narratives = parse_label_form(pages, filename, pdf_bytes, profile.raw, extra_warnings)
+    elif profile.engine == "general_english":
         e2b, medical_assessment, narratives = _parse_general_sae_pdf_local(pages, filename)
+    else:
+        raise UnsupportedLayoutError(f"프로필 '{profile.id}'의 엔진 '{profile.engine}'을 지원하지 않습니다.", code="unknown_engine")
 
     for rx in e2b.reactions:
         rx.meddra = normalize_meddra_coding(rx.meddra)
+
+    parse_report = compute_coverage(e2b, profile)
+    parse_report.warnings = extra_warnings + parse_report.warnings
+    required = [i for i in parse_report.coverage if i.required]
+    if required and not any(i.filled for i in required):
+        raise UnsupportedLayoutError(
+            f"양식 '{profile.name}'으로 인식했지만 필수 항목(피험자·이상사례·의심약물·발현일)을 하나도 추출하지 못했습니다. "
+            "프로필 라벨이 이 PDF와 다른 것 같습니다. 사례를 만들지 않았습니다.",
+            code="nothing_extracted",
+        )
 
     validity = evaluate_icsr_validity(e2b)
     flags = build_field_flags(e2b, validity, [])
@@ -913,10 +930,13 @@ async def extract_case_from_pdf(
         medical_assessment=medical_assessment,
         narratives=narratives,
         review_metadata=ReviewMetadata(field_flags=flags),
+        parse_report=parse_report,
     )
 
 
 def refresh_case_checks(case: CaseRecord) -> CaseRecord:
+    from app.services.layout_profiles import recompute_report
+    recompute_report(case)
     case.icsr_validity = evaluate_icsr_validity(case.e2b)
     case.review_metadata.field_flags = build_field_flags(case.e2b, case.icsr_validity)
     sr = case.e2b.safety_report

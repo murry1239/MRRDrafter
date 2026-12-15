@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.config import get_settings
 from app.schemas.case import CaseRecord
 from app.services.excel_parser import build_deterministic_narratives, extract_cases_from_excel
 from app.services.extractor import extract_case_from_pdf, refresh_case_checks
+from app.services.layout_profiles import UnsupportedLayoutError
 from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
+from app.services.local_narrative import LocalAIError, check_settings as check_ollama_settings, readiness as narrative_missing, stream_narratives
 from app.storage.repository import CaseRepository
 
 
@@ -98,6 +101,8 @@ async def upload_sae_pdf(
         case = await extract_case_from_pdf(pdf_bytes, file.filename, llm=None, is_sample_mode=False)
     except HTTPException:
         raise
+    except UnsupportedLayoutError as exc:
+        raise HTTPException(status_code=422, detail=f"[{exc.code}] {exc}") from exc
     except Exception as exc:
         raise HTTPException(
             status_code=422,
@@ -207,6 +212,77 @@ async def regenerate_narratives(case_id: str) -> CaseRecord:
     case.narratives.h_1_case_narrative_en = rebuilt.h_1_case_narrative_en
     if not case.narratives.case_narrative_ko.strip():
         case.narratives.case_narrative_ko = rebuilt.case_narrative_ko
+    repo.save(case)
+    return case
+
+
+class NarrativeModePayload(BaseModel):
+    mode: Literal["ai", "manual"]
+
+
+class NarrativeSavePayload(BaseModel):
+    ko: str = ""
+    en: str = ""
+
+
+def _get_case_or_404(case_id: str) -> CaseRecord:
+    case = repo.get(case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail=f"Case {case_id} not found.")
+    return case
+
+
+@router.get("/{case_id}/narrative/readiness")
+async def narrative_readiness(case_id: str) -> dict:
+    """마지막 단계(Narrative) 진입 조건과 현재 작성 방식(사용/미사용)."""
+    case = _get_case_or_404(case_id)
+    missing = narrative_missing(case)
+    return {"ready": not missing, "missing": missing, "mode": case.narratives.narrative_mode,
+            "model": get_settings().ollama_model}
+
+
+@router.put("/{case_id}/narrative/mode", response_model=CaseRecord)
+async def set_narrative_mode(case_id: str, payload: NarrativeModePayload) -> CaseRecord:
+    """로컬 AI [사용]=ai / [미사용]=manual 선택 저장."""
+    case = _get_case_or_404(case_id)
+    case.narratives.narrative_mode = payload.mode
+    repo.save(case)
+    return case
+
+
+@router.post("/{case_id}/narrative/stream")
+async def stream_narrative(case_id: str, langs: str = Query(default="ko,en", description="생성할 언어: ko,en")) -> StreamingResponse:
+    """로컬 Ollama로 국문→영문 Case Narrative 초안을 NDJSON 으로 스트리밍한다(127.0.0.1 전용)."""
+    case = _get_case_or_404(case_id)
+    if case.narratives.narrative_mode == "manual":
+        raise HTTPException(status_code=409, detail="'로컬 AI 미사용'이 선택되어 있습니다. 사용으로 바꾼 뒤 실행하세요.")
+    missing = narrative_missing(case)
+    if missing:
+        raise HTTPException(status_code=400, detail="아직 마지막 단계가 아닙니다: " + " / ".join(missing))
+    try:
+        check_ollama_settings(get_settings())
+    except LocalAIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def gen():
+        try:
+            async for ev in stream_narratives(case, langs=tuple(x.strip() for x in langs.split(',') if x.strip() in ('ko', 'en')) or ('ko',)):
+                yield json.dumps(ev, ensure_ascii=False) + "\n"
+            repo.save(case)
+        except LocalAIError as exc:
+            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+        except Exception as exc:  # 앱이 멈추지 않도록 안내 메시지로 변환
+            yield json.dumps({"error": f"로컬 Ollama 실행 상태를 확인해 주세요. ({type(exc).__name__})"}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
+@router.put("/{case_id}/narrative", response_model=CaseRecord)
+async def save_narrative(case_id: str, payload: NarrativeSavePayload) -> CaseRecord:
+    """사용자가 최종 수정한 서술문을 저장 → MRR(.docx) 본문 및 E2B(R3) H.1 에 반영된다."""
+    case = _get_case_or_404(case_id)
+    case.narratives.case_narrative_ko = payload.ko.strip()
+    case.narratives.h_1_case_narrative_en = payload.en.strip()
     repo.save(case)
     return case
 

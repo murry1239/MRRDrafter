@@ -1,0 +1,11 @@
+# 한국 CDMS/EDC SAE Report (9블록 형식) — ID-NIN-P401, ID-ATO-OS02 등
+# 이 양식은 헤더(표 머리글) 기반 파서 코드(services/cdms_parser.py)를 그대로 사용한다.
+id: cdms_9block
+name: "CDMS SAE Report (9블록: ID-NIN-P401 / ID-ATO-OS02 계열)"
+engine: cdms_9block
+priority: 50
+detect:
+  # 아래 표지 문구 중 min_hits 개 이상이 PDF 텍스트에 있으면 이 양식으로 판정
+  text_markers:
+    min_hits: 3
+    markers: ["연구 정보", "과제 정보", "보고서 정보", "환자 정보", "대상자 정보", "이상사례 정보", "의약품등 정보", "병용약물", "검사치"]
