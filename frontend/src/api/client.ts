@@ -271,7 +271,7 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
-  async getLiteratureSurveyReadiness(caseId: string): Promise<{ ready: boolean; missing: string[]; model: string; mode: string }> {
+  async getLiteratureSurveyReadiness(caseId: string): Promise<{ ready: boolean; missing: string[] }> {
     const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/readiness`);
     return handleResponse(resp);
   },
@@ -301,12 +301,8 @@ export const api = {
     return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/references/${number}/file?kind=${kind}`;
   },
 
-  literatureExtractUrl(caseId: string): string {
-    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/extract`;
-  },
-
-  literatureSurveyStreamUrl(caseId: string): string {
-    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/stream`;
+  literatureSummarizeUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/summarize`;
   },
 
   narrativeStreamUrl(caseId: string, langs = 'ko,en'): string {

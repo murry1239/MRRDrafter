@@ -1,4 +1,4 @@
-"""선택 문헌 원문(오픈액세스) 로컬 저장·수동 첨부·열기 및 문헌별 로컬 AI 추출 API."""
+"""선택 문헌 원문(오픈액세스) 로컬 저장·수동 첨부·열기 및 외부 AI 기반 [저장 및 요약] API."""
 from __future__ import annotations
 
 import json
@@ -6,10 +6,9 @@ import json
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
-from app.config import get_settings
 from app.schemas.case import CaseRecord
-from app.services import local_literature, reference_store
-from app.services.local_narrative import LocalAIError, check_settings
+from app.services import literature_analysis, reference_store
+from app.services.llm.factory import get_llm_provider
 from app.storage.repository import CaseRepository
 
 router = APIRouter(prefix="/api/cases", tags=["references"])
@@ -35,7 +34,7 @@ async def fetch_references(case_id: str) -> CaseRecord:
     """선택된 문헌의 오픈액세스 원문(PMC → Unpaywall)을 data/cases/{id}/references/ 에 저장. 실패 시 '초록만 사용'."""
     case = _case(case_id)
     ref_dir = repo.references_dir(case_id)
-    for art in local_literature.selected_articles(case):
+    for art in literature_analysis.selected_articles(case):
         if art.fulltext_status == "pdf" and art.fulltext_source == "수동 첨부":
             continue  # 사용자가 직접 첨부한 PDF는 유지
         await reference_store.fetch_fulltext(art, ref_dir)
@@ -67,30 +66,28 @@ async def open_reference_file(case_id: str, number: int, kind: str = Query(defau
     return FileResponse(path, media_type=media, filename=path.name, content_disposition_type="inline")
 
 
-@router.post("/{case_id}/literature-survey/extract")
-async def extract_literature(case_id: str) -> StreamingResponse:
-    """선택 문헌을 1편씩 로컬 Ollama(127.0.0.1)로 구조화 추출(NDJSON). 입력은 약물·AE·인과성 평가·발췌문뿐."""
+@router.post("/{case_id}/literature-survey/summarize")
+async def summarize_literature(case_id: str) -> StreamingResponse:
+    """[저장 및 요약]: 선택 문헌 원문 저장 → 외부 AI([문헌검색기4MRR] 엔진)로 문헌별 분석 → [문헌조사] 초안 생성(NDJSON).
+    외부 AI에는 화이트리스트 필드(성분명·AE명·인과성 등급/사유·공개 문헌)만 전송된다."""
     case = _case(case_id)
-    if case.narratives.narrative_mode == "manual":
-        raise HTTPException(status_code=409, detail="'로컬 AI 미사용'이 선택되어 있습니다. 사용으로 바꾼 뒤 실행하세요.")
-    missing = local_literature.readiness(case)
+    missing = literature_analysis.readiness(case)
     if missing:
         raise HTTPException(status_code=400, detail=" / ".join(missing))
-    try:
-        check_settings(get_settings())
-    except LocalAIError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    ref_dir = repo.references_dir(case_id, create=False)
+    llm = get_llm_provider(allow_fallback_to_mock=True)
+    if llm.provider_name == "mock":
+        raise HTTPException(status_code=400, detail="외부 AI가 설정되어 있지 않습니다. 상단 'AI 설정'에서 문헌검색기4MRR용 AI 키를 먼저 설정하세요.")
+    ref_dir = repo.references_dir(case_id)
 
     async def gen():
         try:
-            async for ev in local_literature.stream_extraction(case, ref_dir):
+            async for ev in literature_analysis.stream_summary(case, ref_dir, llm):
                 yield json.dumps(ev, ensure_ascii=False) + "\n"
-                if ev.get("done"):
-                    repo.save(case)  # 문헌 1편 단위로 저장(중단돼도 보존)
-        except LocalAIError as exc:
+                if ev.get("stage") or ev.get("finished"):
+                    repo.save(case)
+        except literature_analysis.PayloadPolicyError as exc:
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
         except Exception as exc:
-            yield json.dumps({"error": f"로컬 Ollama 실행 상태를 확인해 주세요. ({type(exc).__name__})"}, ensure_ascii=False) + "\n"
+            yield json.dumps({"error": f"외부 AI 분석 중 오류({type(exc).__name__}): {exc}"}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(gen(), media_type="application/x-ndjson")

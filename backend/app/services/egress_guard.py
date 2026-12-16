@@ -1,7 +1,7 @@
 """외부 전송 가드: 외부로 나가는 데이터를 '공개 문헌 정보 + 비식별 약물/이상사례 키워드'로 엄격히 제한하고 기록한다.
 
 1. assert_llm_task_allowed:
-   - 외부 AI 호출을 문헌 초록 번역(`lit_4mrr_translate`)과 연결 테스트(`connection_test`)로만 화이트리스트 제한.
+   - 외부 AI 호출을 문헌 초록 번역(`lit_4mrr_translate`)·선택 문헌 분석(`lit_4mrr_analyze`, 공개 문헌+비식별 약물/AE/인과성 사유만)·연결 테스트(`connection_test`)로만 화이트리스트 제한.
    - 그 외 태스크에서 외부 AI 호출 시도 시 즉시 PermissionError 발생.
 2. extract_case_forbidden_tokens & validate_search_terms:
    - 피험자번호·날짜·이메일·전화번호 패턴 검증 (복합제 함량 예: 10/10, 50/500mg 오탐 방지).
@@ -22,7 +22,7 @@ from app.config import get_settings
 if TYPE_CHECKING:
     from app.schemas.case import CaseRecord
 
-ALLOWED_LLM_TASKS: frozenset[str] = frozenset({"lit_4mrr_translate", "connection_test"})
+ALLOWED_LLM_TASKS: frozenset[str] = frozenset({"lit_4mrr_translate", "lit_4mrr_analyze", "connection_test"})
 
 _MAX_TERM_LEN = 80
 _PATTERNS: dict[str, re.Pattern[str]] = {

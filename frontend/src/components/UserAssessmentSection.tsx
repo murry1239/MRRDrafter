@@ -302,7 +302,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 3. [문헌조사] 초안 (로컬 Ollama) — Case Narrative는 2단계 Narrative 탭에서만 작성 */}
+      {/* 3. [문헌조사] 초안 (외부 AI, Zero-PII) — Case Narrative는 2단계 Narrative 탭에서만 작성 */}
       <LiteratureSurveyPanel
         caseRecord={caseRecord}
         dirty={dirty}

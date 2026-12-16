@@ -378,7 +378,7 @@ export default function App() {
                 <div className="mt-0.5 truncate text-[14.5px] text-slate-600">
                   {activeCase
                     ? `${activeCase.case_id} · ${activeCase.source_document.batch_label || activeCase.source_document.filename}`
-                    : '단일 화면 1~5단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
+                    : '단일 화면 1~5단계 통합 워크플로우 (외부 AI는 문헌 검색·번역·문헌 분석에만 사용)'}
                 </div>
               </div>
             </div>
@@ -1005,7 +1005,7 @@ export default function App() {
                       4. 문헌검색기4MRR ([의심약물명 + 이상사례명]) · Excel 검토 및 선택 번호 입력
                     </h2>
                     <span className="rounded-full bg-indigo-100 px-3 py-0.5 text-[14px] font-bold text-indigo-800">
-                      유일한 AI 사용 단계
+                      외부 AI 사용 구간(Zero-PII)
                     </span>
                   </div>
                   <p className="mt-1.5 text-[15px] text-slate-600">

@@ -5,10 +5,9 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import app
 from app.schemas.assessment import PubMedArticle
-from app.services import local_literature as ll
 from app.services import reference_store as rs
 from app.storage.repository import CaseRepository
-from tests.test_local_literature import _case
+from tests.test_literature_analysis import _case
 from app.services.lit_search_4mrr import apply_selected_article_numbers
 
 PDF = b"%PDF-1.4\n%fake"
@@ -77,15 +76,6 @@ def test_excerpt_prioritises_keywords_and_limits_length():
     assert len(rs.select_excerpt("a", long, ["Drugsubstanol"], [])) <= rs.EXCERPT_MAX
 
 
-def test_extract_input_has_no_patient_data_and_uses_excerpt(tmp_path):
-    c = _case()
-    apply_selected_article_numbers(c, "1")
-    art = c.medical_assessment.pubmed.articles[0]
-    src, basis = ll.build_extract_input(c, art, tmp_path)
-    assert basis == "초록" and "홍길동" not in src and "2026-01-02" not in src and "PRODX" not in src
-    assert "Drugsubstanol" in src
-
-
 def test_case_delete_removes_reference_folder(tmp_path):
     repo = CaseRepository(tmp_path)
     c = _case()
@@ -102,3 +92,12 @@ def test_case_delete_removes_reference_folder(tmp_path):
 
 def test_file_endpoint_404_for_unknown_case():
     assert TestClient(app).get("/api/cases/nope/references/1/file").status_code == 404
+
+
+def test_large_excerpt_for_external_ai_prefers_results_sections():
+    xml = (b"<article><body><sec><title>Introduction</title><p>" + b"Background text. " * 10 + b"</p></sec>"
+           b"<sec><title>Results</title><p>" + b"Drugsubstanol incidence 3.1% of patients. " * 3 + b"</p></sec></body></article>")
+    paras, boost = rs._paragraphs_from_xml(xml)
+    assert len(paras) == 2 and boost == {1}
+    ex = rs.select_excerpt("abs", paras * 50, ["Drugsubstanol"], [], max_chars=25000, para_cap=3000, boost={1})
+    assert 3500 < len(ex) <= 25000 and "3.1%" in ex

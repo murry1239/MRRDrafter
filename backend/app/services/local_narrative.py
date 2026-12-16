@@ -23,7 +23,7 @@ from app.services.egress_guard import log_egress
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 MAX_INPUT_CHARS = 3200   # num_ctx 4096 토큰 중 입력 몫(한글은 글자당 토큰이 큼) — 초과 시 우선순위 낮은 섹션부터 줄임
 NUM_CTX = 4096
-NUM_PREDICT = {"ko": 700, "en": 500, "lit": 650, "ext": 450}  # CPU(약 3토큰/초)에서 응답 시간이 무한정 길어지지 않게 상한
+NUM_PREDICT = {"ko": 700, "en": 500}  # CPU(약 3토큰/초)에서 응답 시간이 무한정 길어지지 않게 상한
 _REASONING_START = re.compile(r"^\s*(okay|ok[,.]|let'?s|let me|first[,.]|hmm|alright|the user|i need to|so[,.]|<think>)", re.I)
 
 SYSTEM_PROMPT_KO = """당신은 제약회사 약물감시(PV) 의학 검토 보조자입니다. 아래 [입력 자료]만 근거로 Medical Review Report에 들어갈 '국문 Case Narrative' 초안을 작성하세요.

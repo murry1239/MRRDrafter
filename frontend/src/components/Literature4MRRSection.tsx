@@ -311,7 +311,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
           <span>
             <strong>AI 사용 전용 구간 (문헌검색기4MRR · Zero-PII):</strong> 환자 개인정보는 전송되지 않으며,
             오직 <strong>[의심약물명 + 이상사례명]</strong> 비식별 키워드로 <strong>PubMed 또는 Consensus</strong>를 검색하고
-            공개 논문 초록의 한글 번역/요약에만 AI를 사용합니다.
+            공개 논문 초록의 한글 번역/요약과, 5단계 [저장 및 요약]의 선택 문헌 분석(성분명·이상사례명·인과성 사유·공개 문헌만 전송)에 AI를 사용합니다.
           </span>
         </div>
         <button

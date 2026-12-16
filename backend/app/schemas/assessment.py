@@ -60,7 +60,7 @@ class PubMedArticle(BaseModel):
     fulltext_source: Optional[str] = None  # "Europe PMC" | "Unpaywall" | "수동 첨부"
     fulltext_files: list[str] = Field(default_factory=list)  # references 폴더 내 파일명
     fulltext_note: Optional[str] = None
-    # 로컬 Ollama가 (전문 발췌 또는 초록)에서 구조화 추출한 4개 항목
+    # 외부 AI([문헌검색기4MRR] 엔진)가 (전문 발췌 또는 초록)에서 구조화 추출한 4개 항목
     extraction: dict[str, str] = Field(default_factory=dict)
     extraction_basis: Optional[str] = None  # "전문 발췌" | "초록"
     extraction_warnings: list[str] = Field(default_factory=list)
@@ -150,7 +150,7 @@ class MedicalAssessment(BaseModel):
     reporting_timeline: ReportingTimeline = Field(default_factory=ReportingTimeline)
     section_b_review: SectionBMedicalReview = Field(default_factory=SectionBMedicalReview)
     literature_summary_bullets: list[str] = Field(default_factory=list)
-    # 로컬 Ollama(127.0.0.1)로 작성/사용자가 수정한 [문헌조사] 본문. 비어 있으면 기존 bullet 방식으로 출력.
+    # 외부 AI 초안 또는 사용자가 수정한 [문헌조사] 본문. 비어 있으면 기존 bullet 방식으로 출력.
     literature_survey_text: str = ""
     literature_survey_model: Optional[str] = None
     literature_survey_warnings: list[str] = Field(default_factory=list)

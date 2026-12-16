@@ -160,20 +160,35 @@ def resolve_file(art: PubMedArticle, ref_dir: Path, kind: str) -> Path | None:
 # ---------------------------------------------------------------------------
 # 전문 → 문단 → 핵심 발췌 (로컬 전처리)
 # ---------------------------------------------------------------------------
-def _paragraphs_from_xml(data: bytes) -> list[str]:
+_BOOST_TITLE = re.compile(r"result|discussion|mechanism|pathophysiolog|pathogenesis|adverse|safety|incidence|hepatotox|toxicit", re.I)
+
+
+def _paragraphs_from_xml(data: bytes) -> tuple[list[str], set[int]]:
+    """JATS body 문단과, Results/Discussion/Mechanism 등 관련 섹션에 속한 문단 인덱스(boost)."""
     try:
         root = ET.fromstring(data)
     except ET.ParseError:
-        return []
-    paras: list[str] = []
+        return [], set()
     body = root.find(".//body")
     if body is None:
-        return paras
-    for p in body.iter("p"):
-        t = re.sub(r"\s+", " ", "".join(p.itertext())).strip()
-        if len(t) > 40:
-            paras.append(t)
-    return paras
+        return [], set()
+    paras: list[str] = []
+    boost: set[int] = set()
+
+    def walk(el, boosted: bool) -> None:
+        for ch in el:
+            if ch.tag == "sec":
+                title = "".join((ch.find("title").itertext())) if ch.find("title") is not None else ""
+                walk(ch, boosted or bool(_BOOST_TITLE.search(title)))
+            elif ch.tag == "p":
+                t = re.sub(r"\s+", " ", "".join(ch.itertext())).strip()
+                if len(t) > 40:
+                    if boosted:
+                        boost.add(len(paras))
+                    paras.append(t)
+
+    walk(body, False)
+    return paras, boost
 
 
 def _paragraphs_from_pdf(path: Path) -> list[str]:
@@ -192,16 +207,20 @@ def _paragraphs_from_pdf(path: Path) -> list[str]:
     return paras
 
 
-def load_paragraphs(art: PubMedArticle, ref_dir: Path) -> list[str]:
+def load_paragraphs_boost(art: PubMedArticle, ref_dir: Path) -> tuple[list[str], set[int]]:
     x = resolve_file(art, ref_dir, "xml")
     if x:
-        ps = _paragraphs_from_xml(x.read_bytes())
+        ps, boost = _paragraphs_from_xml(x.read_bytes())
         if ps:
-            return ps
+            return ps, boost
     p = resolve_file(art, ref_dir, "pdf")
     if p:
-        return _paragraphs_from_pdf(p)
-    return []
+        return _paragraphs_from_pdf(p), set()
+    return [], set()
+
+
+def load_paragraphs(art: PubMedArticle, ref_dir: Path) -> list[str]:
+    return load_paragraphs_boost(art, ref_dir)[0]
 
 
 def _term_tokens(terms: list[str]) -> list[str]:
@@ -215,7 +234,8 @@ def _term_tokens(terms: list[str]) -> list[str]:
 
 
 def select_excerpt(abstract: str, paragraphs: list[str], substances: list[str], events: list[str],
-                   max_chars: int = EXCERPT_MAX) -> str:
+                   max_chars: int = EXCERPT_MAX, para_cap: int = 900, boost: set[int] | frozenset[int] = frozenset(),
+                   abstract_cap: int = 1200) -> str:
     """초록 + (약물/AE 키워드 · 발생률 · 병태생리 키워드 점수 상위) 본문 문단, 총 max_chars 이내."""
     targets = _term_tokens(substances + events)
     scored: list[tuple[float, int, str]] = []
@@ -224,15 +244,16 @@ def select_excerpt(abstract: str, paragraphs: list[str], substances: list[str], 
         t_hit = sum(1 for t in targets if t in low)
         inc = sum(1 for k in INCIDENCE_KW if k in low)
         pat = sum(1 for k in PATHO_KW if k in low)
-        if t_hit == 0 and (inc + pat) < 3:
+        b = 2 if i in boost else 0
+        if t_hit == 0 and (inc + pat) < 3 and not b:
             continue
-        scored.append((3 * min(t_hit, 3) + 2 * min(inc, 3) + 2 * min(pat, 3), i, para))
+        scored.append((3 * min(t_hit, 3) + 2 * min(inc, 3) + 2 * min(pat, 3) + b, i, para))
     scored.sort(key=lambda x: (-x[0], x[1]))
-    abs_txt = re.sub(r"\s+", " ", abstract or "").strip()[:1200]
+    abs_txt = re.sub(r"\s+", " ", abstract or "").strip()[:abstract_cap]
     budget = max_chars - len(abs_txt) - 20
     picked: list[tuple[int, str]] = []
     for _, i, para in scored:
-        piece = para if len(para) <= 900 else para[:900]
+        piece = para if len(para) <= para_cap else para[:para_cap]
         if budget - len(piece) < 0:
             continue
         picked.append((i, piece))
