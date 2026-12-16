@@ -23,7 +23,9 @@ import type { CaseRecord, LiteratureSearchSource, SystemStatus } from '../types/
 interface Props {
   caseRecord: CaseRecord;
   systemStatus: SystemStatus | null;
+  dirty?: boolean;
   onCaseUpdated: (updated: CaseRecord) => void;
+  onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
   onOpenAISettings: () => void;
   onRefreshSystemStatus?: () => Promise<void> | void;
   onToast: (type: 'success' | 'error', text: string) => void;
@@ -73,7 +75,9 @@ function deriveConfirmedMeddraPts(c: CaseRecord): string {
 export const Literature4MRRSection: React.FC<Props> = ({
   caseRecord,
   systemStatus,
+  dirty = false,
   onCaseUpdated,
+  onSaveCaseIfDirty,
   onOpenAISettings,
   onRefreshSystemStatus,
   onToast,
@@ -231,6 +235,10 @@ export const Literature4MRRSection: React.FC<Props> = ({
     const sourceLabel = searchSource === 'consensus' ? 'Consensus' : 'PubMed';
     setSearching(true);
     try {
+      if (dirty && onSaveCaseIfDirty) {
+        const saved = await onSaveCaseIfDirty();
+        if (!saved) return;
+      }
       const updated = await api.searchLiterature4MRR(caseRecord.case_id, {
         search_source: searchSource,
         site: searchSource === 'consensus' ? 'Consensus' : 'PubMed',
@@ -265,6 +273,10 @@ export const Literature4MRRSection: React.FC<Props> = ({
   const handleApplyNumbers = async (rawText?: string, explicitNums?: number[]) => {
     setSelecting(true);
     try {
+      if (dirty && onSaveCaseIfDirty) {
+        const saved = await onSaveCaseIfDirty();
+        if (!saved) return;
+      }
       const updated = await api.selectLiteratureNumbers(caseRecord.case_id, {
         numbers_text: explicitNums ? undefined : rawText ?? numbersInput,
         selected_numbers: explicitNums,
@@ -721,7 +733,13 @@ export const Literature4MRRSection: React.FC<Props> = ({
         </div>
       )}
 
-      <ReferenceFilesPanel caseRecord={caseRecord} onCaseSynced={onCaseUpdated} onToast={onToast} />
+      <ReferenceFilesPanel
+        caseRecord={caseRecord}
+        dirty={dirty}
+        onCaseSynced={onCaseUpdated}
+        onSaveCaseIfDirty={onSaveCaseIfDirty}
+        onToast={onToast}
+      />
 
       {/* Compact Results Table — Abstract height (~116px) matched to bibliographic info height, scrollable + expandable */}
       {pm.articles.length > 0 ? (

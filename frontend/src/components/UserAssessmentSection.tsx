@@ -10,18 +10,20 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { CaseRecord, ExportValidationResult } from '../types/case';
+import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
 import { LiteratureSurveyPanel } from './LiteratureSurveyPanel';
 import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 
 interface Props {
   caseRecord: CaseRecord;
   validation: ExportValidationResult | null;
+  systemStatus?: SystemStatus | null;
   dirty?: boolean;
   saving: boolean;
   onChange: (updated: CaseRecord) => void;
   onCaseSynced: (updated: CaseRecord) => void;
   onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
+  onOpenAISettings?: () => void;
   onApprove: (reviewerName: string, reviewerNotes: string) => Promise<void>;
   onToast: (type: 'success' | 'error', text: string) => void;
 }
@@ -38,11 +40,13 @@ const WHO_UMC_OPTIONS = [
 export const UserAssessmentSection: React.FC<Props> = ({
   caseRecord,
   validation,
+  systemStatus,
   dirty = false,
   saving,
   onChange,
   onCaseSynced,
   onSaveCaseIfDirty,
+  onOpenAISettings,
   onApprove,
   onToast,
 }) => {
@@ -122,7 +126,13 @@ export const UserAssessmentSection: React.FC<Props> = ({
         </div>
       </div>
 
-      <ReferenceFilesPanel caseRecord={caseRecord} onCaseSynced={onCaseSynced} onToast={onToast} />
+      <ReferenceFilesPanel
+        caseRecord={caseRecord}
+        dirty={dirty}
+        onCaseSynced={onCaseSynced}
+        onSaveCaseIfDirty={onSaveCaseIfDirty}
+        onToast={onToast}
+      />
 
       {/* Causality & Expectedness (User Manual Judgment) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -306,9 +316,11 @@ export const UserAssessmentSection: React.FC<Props> = ({
       <LiteratureSurveyPanel
         caseRecord={caseRecord}
         dirty={dirty}
+        systemStatus={systemStatus}
         onChange={onChange}
         onCaseSynced={onCaseSynced}
         onSaveCaseIfDirty={onSaveCaseIfDirty}
+        onOpenAISettings={onOpenAISettings}
         onToast={onToast}
       />
 

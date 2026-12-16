@@ -372,9 +372,9 @@ export interface MedicalAssessment {
   reporting_timeline: ReportingTimeline;
   section_b_review: SectionBMedicalReview;
   literature_summary_bullets: string[];
-  literature_survey_text: string;
+  literature_survey_text?: string;
   literature_survey_model?: string | null;
-  literature_survey_warnings: string[];
+  literature_survey_warnings?: string[];
   pubmed: PubMedSearchResult;
 }
 

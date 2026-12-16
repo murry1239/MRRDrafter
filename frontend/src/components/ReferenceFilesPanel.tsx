@@ -5,7 +5,9 @@ import type { CaseRecord } from '../types/case';
 
 interface Props {
   caseRecord: CaseRecord;
+  dirty?: boolean;
   onCaseSynced: (updated: CaseRecord) => void;
+  onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
   onToast: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -16,7 +18,13 @@ const BADGE: Record<string, { label: string; cls: string }> = {
 };
 
 /** 선택 문헌의 오픈액세스 원문을 PC의 data/cases/{case_id}/references/ 에 저장. 외부로는 공개 PMID/DOI만 조회됩니다. */
-export const ReferenceFilesPanel: React.FC<Props> = ({ caseRecord, onCaseSynced, onToast }) => {
+export const ReferenceFilesPanel: React.FC<Props> = ({
+  caseRecord,
+  dirty = false,
+  onCaseSynced,
+  onSaveCaseIfDirty,
+  onToast,
+}) => {
   const selected = caseRecord.medical_assessment.pubmed.articles.filter((a) => a.selected_for_mrr);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
@@ -27,6 +35,10 @@ export const ReferenceFilesPanel: React.FC<Props> = ({ caseRecord, onCaseSynced,
   const fetchAll = async () => {
     setBusy(true);
     try {
+      if (dirty && onSaveCaseIfDirty) {
+        const saved = await onSaveCaseIfDirty();
+        if (!saved) return;
+      }
       onCaseSynced(await api.fetchReferences(caseRecord.case_id));
       onToast('success', '선택 문헌 원문 확인을 마쳤습니다. (유료/비공개 문헌은 초록만 사용)');
     } catch (e) {
@@ -41,6 +53,10 @@ export const ReferenceFilesPanel: React.FC<Props> = ({ caseRecord, onCaseSynced,
     if (!f || no == null) return;
     setUploading(no);
     try {
+      if (dirty && onSaveCaseIfDirty) {
+        const saved = await onSaveCaseIfDirty();
+        if (!saved) return;
+      }
       onCaseSynced(await api.uploadReferencePdf(caseRecord.case_id, no, f));
       onToast('success', `문헌 #${no} PDF를 저장했습니다. 전문 분석에 포함됩니다.`);
     } catch (err) {
@@ -69,6 +85,11 @@ export const ReferenceFilesPanel: React.FC<Props> = ({ caseRecord, onCaseSynced,
               <span className="min-w-[180px] flex-1 truncate text-slate-800" title={a.title}>{a.title_ko || a.title}</span>
               {st ? <span className={`rounded-full px-2.5 py-0.5 text-[12.5px] font-bold ${st.cls}`}>{st.label}{a.fulltext_source ? ` · ${a.fulltext_source}` : ''}</span>
                   : <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[12.5px] text-slate-600">미확인</span>}
+              {a.extraction_basis && (
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[12.5px] font-semibold text-indigo-800 ring-1 ring-indigo-200">
+                  분석근거: {a.extraction_basis}
+                </span>
+              )}
               {(a.fulltext_files || []).some((f) => f.endsWith('.pdf')) && (
                 <a href={api.referenceFileUrl(caseRecord.case_id, no, 'pdf')} target="_blank" rel="noreferrer"
                   className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-[13px] font-semibold text-slate-800 hover:bg-slate-200">

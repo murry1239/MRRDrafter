@@ -411,7 +411,7 @@ export default function App() {
                     ? 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100'
                     : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100'
                 }`}
-                title="문헌검색기4MRR AI 번역 전용 설정"
+                title="4단계 문헌 번역 및 5단계 [문헌조사] 외부 AI(Zero-PII) 설정"
               >
                 <Settings className="h-4 w-4" />
                 {systemStatus?.has_active_api_key
@@ -1018,7 +1018,9 @@ export default function App() {
               <Literature4MRRSection
                 caseRecord={activeCase}
                 systemStatus={systemStatus}
+                dirty={dirty}
                 onCaseUpdated={handleCaseSyncedFromServer}
+                onSaveCaseIfDirty={handleSave}
                 onOpenAISettings={() => setAiSettingsOpen(true)}
                 onRefreshSystemStatus={refreshSystemStatus}
                 onToast={showToast}
@@ -1047,6 +1049,7 @@ export default function App() {
               <UserAssessmentSection
                 caseRecord={activeCase}
                 validation={validation}
+                systemStatus={systemStatus}
                 dirty={dirty}
                 saving={saving}
                 onChange={handleCaseChange}
@@ -1055,6 +1058,7 @@ export default function App() {
                   void refreshValidation(saved.case_id);
                 }}
                 onSaveCaseIfDirty={handleSave}
+                onOpenAISettings={() => setAiSettingsOpen(true)}
                 onApprove={handleApprove}
                 onToast={showToast}
               />

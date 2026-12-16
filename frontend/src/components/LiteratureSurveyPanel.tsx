@@ -1,15 +1,68 @@
-import React, { useRef, useState } from 'react';
-import { Save, Loader2, AlertTriangle, ShieldCheck, Sparkles, Square } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Save,
+  Loader2,
+  AlertTriangle,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Settings,
+  CheckCircle2,
+} from 'lucide-react';
 import { api } from '../api/client';
-import type { CaseRecord } from '../types/case';
+import type { CaseRecord, SystemStatus } from '../types/case';
 
 interface Props {
   caseRecord: CaseRecord;
   dirty?: boolean;
+  systemStatus?: SystemStatus | null;
   onChange: (updated: CaseRecord) => void;
   onCaseSynced: (updated: CaseRecord) => void;
   onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
+  onOpenAISettings?: () => void;
   onToast: (type: 'success' | 'error', text: string) => void;
+}
+
+type ArticleProgress = {
+  fetchStatus?: 'pdf' | 'xml' | 'abstract_only' | null;
+  basis?: string | null;
+  error?: string | null;
+  done?: boolean;
+};
+
+function computeClientReadiness(caseRecord: CaseRecord): string[] {
+  const ma = caseRecord.medical_assessment;
+  const missing: string[] = [];
+
+  const hasSuspectSubstance = caseRecord.e2b.drugs.some((d) => {
+    if (d.g_k_1_characterization !== '1' && d.g_k_1_characterization !== '3') return false;
+    const hasSub = d.g_k_2_3_r_substances.some((s) => Boolean((s.substance_name || '').trim()));
+    return hasSub || Boolean((d.g_k_2_2_medicinal_product_name || '').trim());
+  });
+  if (!hasSuspectSubstance) {
+    missing.push('의심약물 성분명(G.k.2.3.r)이 없습니다');
+  }
+
+  const hasEventTerm = caseRecord.e2b.reactions.some((r) =>
+    Boolean((r.e_i_1_1a_verbatim_term || r.term_en || r.term_ko || '').trim()),
+  );
+  if (!hasEventTerm) {
+    missing.push('이상사례명(E.i.1.1a)이 없습니다');
+  }
+
+  if (!(ma.relatedness.who_umc_category || ma.relatedness.binary_category)) {
+    missing.push('인과성 등급이 선택되지 않았습니다');
+  }
+
+  if (!(ma.relatedness.rationale || '').trim()) {
+    missing.push('인과성 평가 근거가 작성되지 않았습니다');
+  }
+
+  if (!ma.pubmed.articles.some((a) => a.selected_for_mrr)) {
+    missing.push('4단계에서 선택된 문헌이 없습니다');
+  }
+
+  return missing;
 }
 
 /**
@@ -18,22 +71,55 @@ interface Props {
  * 외부로 전송되는 것은 성분명·이상사례명·인과성 등급/사유·공개 문헌 텍스트뿐입니다(Zero-PII 화이트리스트).
  */
 export const LiteratureSurveyPanel: React.FC<Props> = ({
-  caseRecord, dirty = false, onChange, onCaseSynced, onSaveCaseIfDirty, onToast,
+  caseRecord,
+  dirty = false,
+  systemStatus,
+  onChange,
+  onCaseSynced,
+  onSaveCaseIfDirty,
+  onOpenAISettings,
+  onToast,
 }) => {
   const ma = caseRecord.medical_assessment;
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  const [progressMap, setProgressMap] = useState<Record<number, ArticleProgress>>({});
   const abortRef = useRef<AbortController | null>(null);
   const latest = useRef(caseRecord);
   latest.current = caseRecord;
 
+  useEffect(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setErr(null);
+    setStatus('');
+    setProgressMap({});
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [caseRecord.case_id]);
+
+  const missingPrereqs = computeClientReadiness(caseRecord);
+  const selectedArticles = ma.pubmed.articles.filter((a) => a.selected_for_mrr);
+  const totalSelected = selectedArticles.length;
+  const completedAnalyzeCount = Object.values(progressMap).filter((p) => p.done || p.error).length;
+  const hasAiKey = Boolean(systemStatus?.has_active_api_key);
+
   const setText = (text: string) =>
-    onChange({ ...latest.current, medical_assessment: { ...latest.current.medical_assessment, literature_survey_text: text } });
+    onChange({
+      ...latest.current,
+      medical_assessment: {
+        ...latest.current.medical_assessment,
+        literature_survey_text: text,
+      },
+    });
 
   const saveAndSummarize = async () => {
     setErr(null);
+    setProgressMap({});
     setRunning(true);
     setStatus('선택 문헌 원문 저장 및 외부 AI 분석 준비 중…');
     try {
@@ -43,16 +129,87 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
       }
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      const resp = await fetch(api.literatureSummarizeUrl(caseRecord.case_id), { method: 'POST', signal: ctrl.signal });
+      const resp = await fetch(api.literatureSummarizeUrl(caseRecord.case_id), {
+        method: 'POST',
+        signal: ctrl.signal,
+      });
       if (!resp.ok) {
         let detail = `HTTP ${resp.status}`;
-        try { const j = await resp.json(); detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* keep */ }
-        setErr(detail); onToast('error', detail); return;
+        try {
+          const j = await resp.json();
+          detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        } catch {
+          /* keep */
+        }
+        setErr(detail);
+        setStatus('');
+        onToast('error', detail);
+        return;
       }
       if (!resp.body) throw new Error('스트리밍 응답을 읽을 수 없습니다.');
+
       const reader = resp.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
+      let partialAnalyzeErrors = 0;
+      let fetchDoneCount = 0;
+      let analyzeDoneCount = 0;
+      let receivedFatalError = false;
+
+      const processLine = (line: string) => {
+        if (!line.trim()) return;
+        let ev: {
+          stage?: string;
+          number?: number;
+          error?: string;
+          status?: 'pdf' | 'xml' | 'abstract_only';
+          basis?: string;
+          finished?: boolean;
+          warnings?: string[];
+        };
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (ev.error && !ev.stage) {
+          receivedFatalError = true;
+          setErr(ev.error);
+          setStatus('');
+          onToast('error', ev.error);
+          return;
+        }
+        if (ev.stage === 'fetch' && ev.number != null) {
+          fetchDoneCount += 1;
+          const num = ev.number;
+          setProgressMap((prev) => ({
+            ...prev,
+            [num]: { ...prev[num], fetchStatus: ev.status ?? 'abstract_only' },
+          }));
+          const label = ev.status === 'abstract_only' ? '초록만 사용' : '전문 저장됨';
+          setStatus(`원문 확인 중 (#${num} · ${label} · ${fetchDoneCount}/${totalSelected})`);
+        }
+        if (ev.stage === 'analyze' && ev.number != null) {
+          analyzeDoneCount += 1;
+          const num = ev.number;
+          if (ev.error) {
+            partialAnalyzeErrors += 1;
+            setProgressMap((prev) => ({
+              ...prev,
+              [num]: { ...prev[num], error: ev.error, done: false },
+            }));
+            setStatus(`외부 AI 문헌 분석 중 (#${num} 실패 · ${analyzeDoneCount}/${totalSelected})`);
+          } else {
+            setProgressMap((prev) => ({
+              ...prev,
+              [num]: { ...prev[num], basis: ev.basis ?? null, error: null, done: true },
+            }));
+            const basisText = ev.basis ? ` · ${ev.basis}` : '';
+            setStatus(`외부 AI 문헌 분석 중 (#${num}${basisText} · ${analyzeDoneCount}/${totalSelected})`);
+          }
+        }
+      };
+
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -60,19 +217,39 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
         const lines = buf.split('\n');
         buf = lines.pop() || '';
         for (const line of lines) {
-          if (!line.trim()) continue;
-          let ev: { stage?: string; number?: number; error?: string; status?: string; finished?: boolean };
-          try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.error && !ev.stage) { setErr(ev.error); onToast('error', ev.error); return; }
-          if (ev.stage === 'fetch') setStatus(`문헌 #${ev.number} 원문 확인: ${ev.status === 'abstract_only' ? '초록만 사용' : '전문 저장됨'}`);
-          if (ev.stage === 'analyze') setStatus(ev.error ? `문헌 #${ev.number} 분석 실패: ${ev.error}` : `문헌 #${ev.number} 분석 완료`);
+          processLine(line);
+          if (receivedFatalError) return;
         }
       }
-      onCaseSynced(await api.getCase(caseRecord.case_id));
-      setStatus('완료 — 초안을 검토·수정한 뒤 [저장]하세요.');
+      if (buf.trim()) {
+        processLine(buf);
+        if (receivedFatalError) return;
+      }
+
+      const synced = await api.getCase(caseRecord.case_id);
+      onCaseSynced(synced);
+
+      if (partialAnalyzeErrors > 0) {
+        setStatus(
+          `완료 (일부 문헌 ${partialAnalyzeErrors}편 실패) — 아래 경고와 초안을 확인한 뒤 [저장]하세요.`,
+        );
+        onToast(
+          'error',
+          `문헌 분석 완료 (총 ${totalSelected}편 중 ${partialAnalyzeErrors}편 실패 — 경고를 확인해 주세요).`,
+        );
+      } else {
+        setStatus('완료 — 초안을 검토·수정한 뒤 [저장]하세요.');
+        onToast('success', `[문헌조사] 초안을 생성했습니다 (총 ${totalSelected}편 분석 완료).`);
+      }
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') { const m = (e as Error).message; setErr(m); onToast('error', m); }
-      else setStatus('중지했습니다.');
+      if ((e as Error).name !== 'AbortError') {
+        const m = (e as Error).message;
+        setErr(m);
+        setStatus('');
+        onToast('error', m);
+      } else {
+        setStatus('중지했습니다.');
+      }
     } finally {
       setRunning(false);
       abortRef.current = null;
@@ -82,54 +259,162 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
   const save = async () => {
     setSaving(true);
     try {
-      const updated = await api.saveLiteratureSurvey(caseRecord.case_id, latest.current.medical_assessment.literature_survey_text || '');
+      const textToSave = latest.current.medical_assessment.literature_survey_text || '';
+      if (dirty && onSaveCaseIfDirty) {
+        const saved = await onSaveCaseIfDirty();
+        if (!saved) return;
+      }
+      const updated = await api.saveLiteratureSurvey(caseRecord.case_id, textToSave);
       onCaseSynced(updated);
       onToast('success', '[문헌조사]를 저장했습니다. MRR(.docx)에 반영됩니다.');
     } catch (e) {
       onToast('error', `저장 실패: ${(e as Error).message}`);
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const warnings = ma.literature_survey_warnings || [];
   return (
     <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[18px] font-bold text-slate-900">3. 문헌조사 작성 (외부 AI · 약물–이상사례 인과성 근거)</div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[13.5px] font-semibold text-indigo-800 border border-indigo-200">
-          <ShieldCheck className="h-4 w-4" /> Zero-PII 화이트리스트 전송
-        </span>
+        <div className="text-[18px] font-bold text-slate-900">
+          3. 문헌조사 작성 (외부 AI · 약물–이상사례 인과성 근거)
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[13.5px] font-semibold border ${
+              hasAiKey
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-200'
+            }`}
+          >
+            {systemStatus?.has_active_api_key
+              ? `외부 AI: ${systemStatus.configured_llm_provider}`
+              : '외부 AI 키 미설정'}
+          </span>
+          {onOpenAISettings && (
+            <button
+              type="button"
+              onClick={onOpenAISettings}
+              className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[13.5px] font-semibold text-indigo-800 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+            >
+              <Settings className="h-3.5 w-3.5" /> AI 설정
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[13.5px] font-semibold text-indigo-800 border border-indigo-200">
+            <ShieldCheck className="h-4 w-4" /> Zero-PII 화이트리스트 전송
+          </span>
+        </div>
       </div>
+
       <p className="text-[14.5px] text-slate-600">
         [저장 및 요약]을 누르면 선택 문헌의 원문(오픈액세스)을 PC에 저장하고, [문헌검색기4MRR]와 같은 외부 AI가 전문(없으면 초록)에서
         발생률·병태생리·인과성 근거를 추출해 초안을 만듭니다. <strong>외부로 전송되는 정보</strong>: 의심약물 성분명, 이상사례명,
         위 1번 인과성 등급·사유(날짜 자동 제외), 공개 문헌 텍스트. 피험자번호·기관·연구자·Case Narrative 등은 전송되지 않습니다.
-        문헌에 없는 수치·기전은 "미기재"로 표시되며, [References]에는 선택 문헌만 기재됩니다.
+        문헌에 없는 수치·기전은 &quot;미기재&quot;로 표시되며, [References]에는 선택 문헌만 기재됩니다.
       </p>
-      <div className="flex flex-wrap gap-2">
+
+      {/* Pre-flight readiness checklist */}
+      {missingPrereqs.length > 0 && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[14px] text-amber-950">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+          <div>
+            <span className="font-bold">[저장 및 요약] 사전 확인 필요:</span>{' '}
+            <span>{missingPrereqs.join(' · ')}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
         {!running ? (
-          <button type="button" onClick={saveAndSummarize}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-[15px] font-semibold text-white hover:bg-indigo-700 cursor-pointer">
+          <button
+            type="button"
+            onClick={saveAndSummarize}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-[15px] font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+          >
             <Sparkles className="h-4 w-4" /> 저장 및 요약
           </button>
         ) : (
-          <button type="button" onClick={() => abortRef.current?.abort()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-[15px] font-semibold text-white cursor-pointer">
+          <button
+            type="button"
+            onClick={() => abortRef.current?.abort()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-[15px] font-semibold text-white cursor-pointer"
+          >
             <Square className="h-4 w-4" /> 중지
           </button>
         )}
-        <button type="button" onClick={save} disabled={saving || running}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-[15px] font-semibold text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer">
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving || running}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-[15px] font-semibold text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+        >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} 저장
         </button>
-        {running && <Loader2 className="h-5 w-5 animate-spin text-indigo-600 self-center" />}
+        {running && (
+          <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-indigo-800">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            진행: {completedAnalyzeCount}/{totalSelected}편
+          </span>
+        )}
       </div>
-      {status && <div className="text-[14.5px] text-slate-600">{status}</div>}
-      {err && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[14.5px] text-rose-800">{err}</div>}
-      {warnings.length > 0 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[14px] text-amber-900 space-y-0.5">
-          {warnings.map((w, i) => (<div key={i} className="flex gap-1.5"><AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />{w}</div>))}
+
+      {status && (
+        <div className="flex items-center gap-1.5 text-[14.5px] font-medium text-slate-700">
+          {!running && !err && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+          <span>{status}</span>
         </div>
       )}
+
+      {/* Per-article progress pills while streaming / right after run */}
+      {Object.keys(progressMap).length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {selectedArticles.map((art) => {
+            const no = art.number ?? 0;
+            const prog = progressMap[no];
+            if (!prog) return null;
+            const cls = prog.error
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : prog.done
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-indigo-200 bg-white text-indigo-900';
+            return (
+              <span
+                key={`prog-${no}`}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12.5px] font-semibold ${cls}`}
+              >
+                <span>#{no}</span>
+                {prog.error ? (
+                  <span>실패</span>
+                ) : prog.done ? (
+                  <span>분석 완료{prog.basis ? ` (${prog.basis})` : ''}</span>
+                ) : prog.fetchStatus ? (
+                  <span>{prog.fetchStatus === 'abstract_only' ? '초록 확인됨' : '전문 저장됨'} · 분석 대기</span>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {err && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[14.5px] text-rose-800">
+          {err}
+        </div>
+      )}
+
+      {warnings.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[14px] text-amber-900 space-y-0.5">
+          {warnings.map((w, i) => (
+            <div key={i} className="flex gap-1.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              {w}
+            </div>
+          ))}
+        </div>
+      )}
+
       <textarea
         rows={12}
         value={ma.literature_survey_text || ''}
@@ -138,7 +423,11 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
         placeholder="비워 두면 선택 문헌 요약(자동 bullet)이 MRR [문헌조사]에 들어갑니다. [저장 및 요약]으로 초안을 만들거나 직접 작성하세요."
         className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-[16px] leading-[1.7] text-slate-900"
       />
-      {ma.literature_survey_model && <div className="text-[13px] text-slate-500">초안 생성 엔진: {ma.literature_survey_model} · 최종 확정은 Medical Reviewer</div>}
+      {ma.literature_survey_model && (
+        <div className="text-[13px] text-slate-500">
+          초안 생성 엔진: {ma.literature_survey_model} · 최종 확정은 Medical Reviewer
+        </div>
+      )}
     </div>
   );
 };
