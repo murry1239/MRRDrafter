@@ -39,3 +39,8 @@ meddra*.db
 data/meddra*.db
 *.asc
 MedDRA*/
+
+# MRR 95% evaluation scratch outputs & Office temp lock files
+eval_samples/output/
+~$*.docx
+~$*.xlsx
