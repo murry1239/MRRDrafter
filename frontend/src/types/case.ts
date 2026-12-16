@@ -298,6 +298,13 @@ export interface PubMedArticle {
   relevance_summary: string | null;
   highlighted_sentences: HighlightedSentence[];
   selected_for_mrr: boolean;
+  fulltext_status?: 'pdf' | 'xml' | 'abstract_only' | null;
+  fulltext_source?: string | null;
+  fulltext_files?: string[];
+  fulltext_note?: string | null;
+  extraction?: Record<string, string>;
+  extraction_basis?: string | null;
+  extraction_warnings?: string[];
 }
 
 export type LiteratureSearchSource = 'pubmed' | 'consensus';
@@ -365,6 +372,9 @@ export interface MedicalAssessment {
   reporting_timeline: ReportingTimeline;
   section_b_review: SectionBMedicalReview;
   literature_summary_bullets: string[];
+  literature_survey_text: string;
+  literature_survey_model?: string | null;
+  literature_survey_warnings: string[];
   pubmed: PubMedSearchResult;
 }
 

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_BASE_URL")
     ollama_model: str = Field(default="qwen3:4b-instruct", alias="OLLAMA_MODEL")  # 비사고(instruct) 모델 권장. ":cloud" 태그는 차단됨
 
+    # 선택 문헌 오픈액세스 원문 조회(Unpaywall은 이메일 파라미터 필수). 전송되는 것은 공개 DOI/PMID뿐.
+    unpaywall_email: str = Field(default="", alias="UNPAYWALL_EMAIL")
+
     # Consensus Official REST API
     consensus_api_key: str = Field(default="", alias="CONSENSUS_API_KEY")
 

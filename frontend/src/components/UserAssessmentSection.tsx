@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CaseRecord, ExportValidationResult } from '../types/case';
-import { OllamaNarrativePanel } from './OllamaNarrativePanel';
+import { LiteratureSurveyPanel } from './LiteratureSurveyPanel';
+import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 
 interface Props {
   caseRecord: CaseRecord;
@@ -101,7 +102,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4.5 text-[15.5px] leading-relaxed space-y-2">
           <div className="flex items-center gap-2 text-[16.5px] font-bold text-emerald-950">
             <BookOpen className="h-5 w-5 text-emerald-700" />
-            Step 5에서 선택한 근거 문헌 ({selectedArticles.length}편)
+            Step 4에서 선택한 근거 문헌 ({selectedArticles.length}편)
           </div>
           {selectedArticles.length > 0 ? (
             <ul className="abstract-scroll space-y-2 max-h-56 overflow-y-auto pr-2 text-[15px] leading-relaxed text-slate-800">
@@ -115,11 +116,13 @@ export const UserAssessmentSection: React.FC<Props> = ({
             </ul>
           ) : (
             <p className="text-[15px] text-slate-600">
-              Step 5에서 문헌검색 후 Excel 검토를 거쳐 선택한 번호를 입력하면 이곳에 요약 표시됩니다.
+              Step 4에서 문헌검색 후 Excel 검토를 거쳐 선택한 번호를 입력하면 이곳에 요약 표시됩니다.
             </p>
           )}
         </div>
       </div>
+
+      <ReferenceFilesPanel caseRecord={caseRecord} onCaseSynced={onCaseSynced} onToast={onToast} />
 
       {/* Causality & Expectedness (User Manual Judgment) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -203,7 +206,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
                   relatedness: { ...ma.relatedness, rationale: e.target.value },
                 })
               }
-              placeholder="Step 1~5 자료 및 선택 문헌을 바탕으로 의학적 인과성 판단 근거를 작성하세요..."
+              placeholder="Step 1~4 자료 및 선택 문헌을 바탕으로 의학적 인과성 판단 근거를 작성하세요..."
               className="w-full rounded-lg border border-slate-300 px-4 py-3 text-[16.5px] leading-[1.7] text-slate-900"
             />
           </div>
@@ -299,21 +302,15 @@ export const UserAssessmentSection: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 3. Local Ollama Case Narrative (Real-time generation, edit & save right in Step 6) */}
-      <div className="space-y-3">
-        <div className="text-[18px] font-bold text-slate-900">
-          3. Case Narrative 작성 (로컬 Ollama 실시간 생성 · 편집 · 저장)
-        </div>
-        <OllamaNarrativePanel
-          caseRecord={caseRecord}
-          dirty={dirty}
-          showEditors={true}
-          onChange={onChange}
-          onCaseSynced={onCaseSynced}
-          onSaveCaseIfDirty={onSaveCaseIfDirty}
-          onToast={onToast}
-        />
-      </div>
+      {/* 3. [문헌조사] 초안 (로컬 Ollama) — Case Narrative는 2단계 Narrative 탭에서만 작성 */}
+      <LiteratureSurveyPanel
+        caseRecord={caseRecord}
+        dirty={dirty}
+        onChange={onChange}
+        onCaseSynced={onCaseSynced}
+        onSaveCaseIfDirty={onSaveCaseIfDirty}
+        onToast={onToast}
+      />
 
       {/* Section B Medical Review Comments + Approval + All Downloads */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">

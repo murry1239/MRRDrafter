@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -21,6 +22,19 @@ class CaseRepository:
     def _case_path(self, case_id: str) -> Path:
         safe_id = "".join(ch for ch in case_id if ch.isalnum() or ch in ("-", "_"))
         return self.cases_dir / f"{safe_id}.json"
+
+    def references_dir(self, case_id: str, create: bool = True) -> Path:
+        """케이스별 선택 문헌 원문 폴더: data/cases/{case_id}/references/"""
+        safe_id = "".join(ch for ch in case_id if ch.isalnum() or ch in ("-", "_"))
+        d = self.cases_dir / safe_id / "references"
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _remove_case_dir(self, case_id: str) -> None:
+        safe_id = "".join(ch for ch in case_id if ch.isalnum() or ch in ("-", "_"))
+        if safe_id:
+            shutil.rmtree(self.cases_dir / safe_id, ignore_errors=True)
 
     def save(self, case: CaseRecord) -> CaseRecord:
         path = self._case_path(case.case_id)
@@ -57,6 +71,7 @@ class CaseRepository:
         if path.exists():
             path.unlink()
             deleted = True
+        self._remove_case_dir(case_id)  # 저장된 문헌 원문 정리
 
         # Delete per-case uploaded files (single PDF uploads)
         for up in self.uploads_dir.glob(f"{safe_id}_*"):
@@ -85,6 +100,9 @@ class CaseRepository:
         for up in self.uploads_dir.iterdir():
             if up.is_file():
                 up.unlink()
+        for d in self.cases_dir.iterdir():  # 케이스별 문헌 원문 폴더
+            if d.is_dir():
+                shutil.rmtree(d, ignore_errors=True)
         return count
 
     def save_upload(self, case_id: str, filename: str, content: bytes) -> Path:

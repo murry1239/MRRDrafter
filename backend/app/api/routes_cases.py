@@ -16,6 +16,7 @@ from app.services.excel_parser import build_deterministic_narratives, extract_ca
 from app.services.extractor import extract_case_from_pdf, refresh_case_checks
 from app.services.layout_profiles import UnsupportedLayoutError
 from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
+from app.services import local_literature
 from app.services.local_narrative import LocalAIError, check_settings as check_ollama_settings, readiness as narrative_missing, stream_narratives
 from app.storage.repository import CaseRepository
 
@@ -297,6 +298,56 @@ async def save_narrative(case_id: str, payload: NarrativeSavePayload) -> CaseRec
     case = _get_case_or_404(case_id)
     case.narratives.case_narrative_ko = payload.ko.strip()
     case.narratives.h_1_case_narrative_en = payload.en.strip()
+    repo.save(case)
+    return case
+
+
+class LiteratureSurveyPayload(BaseModel):
+    text: str = ""
+
+
+@router.get("/{case_id}/literature-survey/readiness")
+async def literature_survey_readiness(case_id: str) -> dict:
+    case = _get_case_or_404(case_id)
+    missing = local_literature.readiness(case)
+    return {"ready": not missing, "missing": missing, "model": get_settings().ollama_model,
+            "mode": case.narratives.narrative_mode}
+
+
+@router.post("/{case_id}/literature-survey/stream")
+async def stream_literature_survey(case_id: str) -> StreamingResponse:
+    """[문헌조사] 초안을 로컬 Ollama(127.0.0.1)로 생성(NDJSON). 입력은 약물·AE·인과성 평가·선택 문헌뿐."""
+    case = _get_case_or_404(case_id)
+    if case.narratives.narrative_mode == "manual":
+        raise HTTPException(status_code=409, detail="'로컬 AI 미사용'이 선택되어 있습니다. 사용으로 바꾼 뒤 실행하세요.")
+    missing = local_literature.readiness(case)
+    if missing:
+        raise HTTPException(status_code=400, detail=" / ".join(missing))
+    try:
+        check_ollama_settings(get_settings())
+    except LocalAIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async def gen():
+        try:
+            async for ev in local_literature.stream_literature(case):
+                yield json.dumps(ev, ensure_ascii=False) + "\n"
+            repo.save(case)
+        except LocalAIError as exc:
+            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+        except Exception as exc:
+            yield json.dumps({"error": f"로컬 Ollama 실행 상태를 확인해 주세요. ({type(exc).__name__})"}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
+@router.put("/{case_id}/literature-survey", response_model=CaseRecord)
+async def save_literature_survey(case_id: str, payload: LiteratureSurveyPayload) -> CaseRecord:
+    """사용자가 수정한 [문헌조사] 본문 저장 → MRR(.docx) 반영. 빈 문자열이면 기존 자동 bullet 방식으로 복귀."""
+    case = _get_case_or_404(case_id)
+    case.medical_assessment.literature_survey_text = payload.text.strip()
+    if not payload.text.strip():
+        case.medical_assessment.literature_survey_warnings = []
     repo.save(case)
     return case
 

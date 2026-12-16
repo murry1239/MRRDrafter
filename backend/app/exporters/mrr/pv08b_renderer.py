@@ -535,7 +535,11 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     eval_lines: list[tuple[str, bool]] = [("[문헌조사]", True)]
     selected_arts = [a for a in ma.pubmed.articles if a.selected_for_mrr]
 
-    if ma.literature_summary_bullets:
+    if ma.literature_survey_text.strip():
+        for ln in ma.literature_survey_text.splitlines():
+            if ln.strip():
+                eval_lines.append((ln.strip(), False))
+    elif ma.literature_summary_bullets:
         for b_idx, bullet in enumerate(ma.literature_summary_bullets, start=1):
             clean_b = re.sub(r"^\d+\.\s*", "", bullet.strip())
             eval_lines.append((f"{b_idx}. {clean_b}", False))

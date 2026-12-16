@@ -378,7 +378,7 @@ export default function App() {
                 <div className="mt-0.5 truncate text-[14.5px] text-slate-600">
                   {activeCase
                     ? `${activeCase.case_id} · ${activeCase.source_document.batch_label || activeCase.source_document.filename}`
-                    : '단일 화면 1~6단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
+                    : '단일 화면 1~5단계 통합 워크플로우 (AI는 문헌검색기4MRR 전용)'}
                 </div>
               </div>
             </div>
@@ -456,31 +456,31 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => scrollToStep('step-3')}
+              onClick={() => scrollToStep('step-2')}
               className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-slate-950 cursor-pointer"
             >
-              2·3. 로컬 JSON
+              2. 로컬 JSON 및 수정
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToStep('step-3')}
+              className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-blue-800 cursor-pointer"
+            >
+              3. E2B XML
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-4')}
-              className="rounded-lg bg-slate-100 px-3 py-1.5 hover:bg-slate-200 hover:text-blue-800 cursor-pointer"
+              className="rounded-lg bg-indigo-50 px-3 py-1.5 text-indigo-800 hover:bg-indigo-100 cursor-pointer"
             >
-              4. E2B XML
+              4. 문헌검색기4MRR
             </button>
             <button
               type="button"
               onClick={() => scrollToStep('step-5')}
-              className="rounded-lg bg-indigo-50 px-3 py-1.5 text-indigo-800 hover:bg-indigo-100 cursor-pointer"
-            >
-              5. 문헌검색기4MRR
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToStep('step-6')}
               className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
             >
-              6. 인과성·예측성
+              5. 인과성·예측성
             </button>
           </nav>
         </div>
@@ -504,7 +504,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Single-Screen Vertical 1~6 Workspace */}
+      {/* Single-Screen Vertical 1~5 Workspace */}
       <main className="mx-auto max-w-[1600px] px-5 py-6 space-y-7">
         {/* ================= STEP 1: PDF (Default) + Multi-SAE Excel Upload ================= */}
         <section
@@ -518,7 +518,7 @@ export default function App() {
                   1
                 </span>
                 <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                  SAE Report 입력 파일 업로드 (PDF 기본 · 다건 Excel 지원)
+                  1. SAE Report 입력 파일 업로드 (PDF 기본 · 다건 Excel 지원)
                 </h2>
               </div>
               <p className="mt-1.5 text-[15.5px] text-slate-600">
@@ -691,23 +691,23 @@ export default function App() {
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-[17px] text-slate-600">
             위 <strong className="text-slate-900">Step 1</strong>에서 SAE PDF 또는 Excel 파일을 업로드하거나{' '}
             <strong className="text-slate-900">샘플 PDF 테스트 모드</strong>를 실행하면,
-            이 화면 아래에 <strong className="text-slate-900">Step 2~6 전체 작업 영역</strong>이 바로 펼쳐집니다.
+            이 화면 아래에 <strong className="text-slate-900">Step 2~5 전체 작업 영역</strong>이 바로 펼쳐집니다.
           </div>
         ) : (
           <>
-            {/* ================= STEP 2 & 3: Zero-AI Local JSON Parsing & Review ================= */}
+            {/* ================= STEP 2: Zero-AI Local JSON Parsing & Review ================= */}
             <section
-              id="step-3"
+              id="step-2"
               className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[15px] font-bold text-white">
-                      3
+                      2
                     </span>
                     <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                      100% Zero-AI · Zero-PII 로컬 파싱 결과 (Pydantic JSON 검토 및 수정)
+                      2. 100% Zero-AI · Zero-PII 로컬 파싱 결과 (Pydantic JSON 검토 및 수정)
                     </h2>
                   </div>
                   <p className="mt-1.5 text-[15px] text-slate-600">
@@ -903,23 +903,23 @@ export default function App() {
               </div>
             </section>
 
-            {/* ================= STEP 4: JSON -> E2B(R3) XML ================= */}
+            {/* ================= STEP 3: JSON -> E2B(R3) XML ================= */}
             <section
-              id="step-4"
+              id="step-3"
               className="scroll-mt-32 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs space-y-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[15px] font-bold text-white">
-                      4
+                      3
                     </span>
                     <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                      JSON → ICH E2B(R3) XML 검증 및 작성
+                      3. E2B XML (JSON → ICH E2B(R3) XML 검증 및 작성)
                     </h2>
                   </div>
                   <p className="mt-1.5 text-[15px] text-slate-600">
-                    Step 3에서 확정된 Pydantic JSON으로부터 HL7 v3 ICSR (<code>MCCI_IN200100UV01</code> / <code>PORR_IN049016UV</code>) XML을 100% 로컬로 생성합니다.
+                    Step 2에서 확정된 Pydantic JSON으로부터 HL7 v3 ICSR (<code>MCCI_IN200100UV01</code> / <code>PORR_IN049016UV</code>) XML을 100% 로컬로 생성합니다.
                   </p>
                 </div>
 
@@ -990,19 +990,19 @@ export default function App() {
               )}
             </section>
 
-            {/* ================= STEP 5: 문헌검색기4MRR (ONLY AI) + Excel + Number Selection ================= */}
+            {/* ================= STEP 4: 문헌검색기4MRR (ONLY AI) + Excel + Number Selection ================= */}
             <section
-              id="step-5"
+              id="step-4"
               className="scroll-mt-32 rounded-2xl border border-indigo-200 bg-white p-6 shadow-2xs space-y-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[15px] font-bold text-white">
-                      5
+                      4
                     </span>
                     <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                      문헌검색기4MRR ([의심약물명 + 이상사례명]) · Excel 검토 및 선택 번호 입력
+                      4. 문헌검색기4MRR ([의심약물명 + 이상사례명]) · Excel 검토 및 선택 번호 입력
                     </h2>
                     <span className="rounded-full bg-indigo-100 px-3 py-0.5 text-[14px] font-bold text-indigo-800">
                       유일한 AI 사용 단계
@@ -1025,22 +1025,22 @@ export default function App() {
               />
             </section>
 
-            {/* ================= STEP 6: User Causality & Expectedness Judgment + Final Exports ================= */}
+            {/* ================= STEP 5: User Causality & Expectedness Judgment + Final Exports ================= */}
             <section
-              id="step-6"
+              id="step-5"
               className="scroll-mt-32 rounded-2xl border border-emerald-200 bg-white p-6 shadow-2xs space-y-5"
             >
               <div>
                 <div className="flex items-center gap-2.5">
                   <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[15px] font-bold text-white">
-                    6
+                    5
                   </span>
                   <h2 className="text-[21px] font-bold text-slate-900 leading-snug">
-                    인과성 평가 · 예측성 평가 · 로컬 Ollama 서술문 및 최종 MRR / XML 출력
+                    5. 인과성 평가 · 예측성 평가 및 최종 MRR / XML 출력
                   </h2>
                 </div>
                 <p className="mt-1.5 text-[15px] text-slate-600">
-                  Step 1~5의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 인과성·예측성을 작성한 뒤, 로컬 Ollama(127.0.0.1)로 Case Narrative를 실시간 생성·저장하고 최종 산출물을 내려받으세요.
+                  Step 1~4의 로컬 파싱 데이터, E2B(R3) XML, 선택한 근거 문헌을 바탕으로 인과성·예측성을 작성하고 최종 MRR / XML 산출물을 내려받으세요. Case Narrative는 Step 2의 Narrative 탭에서 작성한 내용이 그대로 반영됩니다.
                 </p>
               </div>
 

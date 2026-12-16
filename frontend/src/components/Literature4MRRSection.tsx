@@ -17,6 +17,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 import type { CaseRecord, LiteratureSearchSource, SystemStatus } from '../types/case';
 
 interface Props {
@@ -270,7 +271,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
       });
       onCaseUpdated(updated);
       const count = updated.medical_assessment.pubmed.selected_numbers?.length ?? 0;
-      onToast('success', `선택한 문헌 ${count}편이 Step 6 평가 및 MRR 근거로 반영되었습니다.`);
+      onToast('success', `선택한 문헌 ${count}편이 Step 5 평가 및 MRR 근거로 반영되었습니다.`);
     } catch (err) {
       onToast('error', `문헌 번호 반영 실패: ${(err as Error).message}`);
     } finally {
@@ -677,7 +678,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Excel Download + Numbered Selection Bar (Step 5 core workflow!) */}
+      {/* Excel Download + Numbered Selection Bar (Step 4 core workflow!) */}
       {pm.articles.length > 0 && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -719,6 +720,8 @@ export const Literature4MRRSection: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <ReferenceFilesPanel caseRecord={caseRecord} onCaseSynced={onCaseUpdated} onToast={onToast} />
 
       {/* Compact Results Table — Abstract height (~116px) matched to bibliographic info height, scrollable + expandable */}
       {pm.articles.length > 0 ? (

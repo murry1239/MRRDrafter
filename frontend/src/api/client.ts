@@ -271,6 +271,44 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
+  async getLiteratureSurveyReadiness(caseId: string): Promise<{ ready: boolean; missing: string[]; model: string; mode: string }> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/readiness`);
+    return handleResponse(resp);
+  },
+
+  async saveLiteratureSurvey(caseId: string, text: string): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async fetchReferences(caseId: string): Promise<CaseRecord> {
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/references/fetch`, { method: 'POST' });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  async uploadReferencePdf(caseId: string, number: number, file: File): Promise<CaseRecord> {
+    const fd = new FormData();
+    fd.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/references/${number}/upload`, { method: 'POST', body: fd });
+    return handleResponse<CaseRecord>(resp);
+  },
+
+  referenceFileUrl(caseId: string, number: number, kind: 'pdf' | 'xml'): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/references/${number}/file?kind=${kind}`;
+  },
+
+  literatureExtractUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/extract`;
+  },
+
+  literatureSurveyStreamUrl(caseId: string): string {
+    return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/stream`;
+  },
+
   narrativeStreamUrl(caseId: string, langs = 'ko,en'): string {
     return `${API_BASE}/api/cases/${encodeURIComponent(caseId)}/narrative/stream?langs=${encodeURIComponent(langs)}`;
   },

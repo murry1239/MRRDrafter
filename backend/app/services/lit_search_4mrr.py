@@ -911,6 +911,10 @@ def apply_selected_article_numbers(case: CaseRecord, numbers_input: str | list[i
 
     chosen = parse_selection_numbers(numbers_input, len(articles))
     chosen_set = set(chosen)
+    if set(case.medical_assessment.pubmed.selected_numbers or []) != chosen_set:
+        # 선택 문헌이 바뀌면 이전 선택 기준으로 작성된 [문헌조사] 초안은 무효 → 재작성 유도
+        case.medical_assessment.literature_survey_text = ""
+        case.medical_assessment.literature_survey_warnings = []
 
     selected_pmids: list[str] = []
     bullets: list[str] = []

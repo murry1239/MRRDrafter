@@ -15,7 +15,7 @@ import type { CaseRecord, NarrativeReadinessResponse } from '../types/case';
 interface OllamaNarrativePanelProps {
   caseRecord: CaseRecord;
   dirty?: boolean;
-  /** Render EN/KO narrative editors directly inside this panel (e.g. Step 6). Set false inside NarrativeTab which already has editors below. */
+  /** Render EN/KO narrative editors directly inside this panel (e.g. Step 5). Set false inside NarrativeTab which already has editors below. */
   showEditors?: boolean;
   onChange: (updated: CaseRecord) => void;
   onCaseSynced: (updated: CaseRecord) => void;
@@ -489,7 +489,7 @@ export const OllamaNarrativePanel: React.FC<OllamaNarrativePanelProps> = ({
         </div>
       )}
 
-      {/* Optional inline KO/EN editors (shown in Step 6 so user can stream, edit, and save in one place) */}
+      {/* Optional inline KO/EN editors (shown in Step 5 so user can stream, edit, and save in one place) */}
       {showEditors && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="space-y-1.5">
