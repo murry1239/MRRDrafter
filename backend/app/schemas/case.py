@@ -67,6 +67,8 @@ class CaseNarratives(BaseModel):
 
     h_1_case_narrative_en: str = ""
     case_narrative_ko: str = ""
+    # True when case_narrative_ko/h_1 were machine-built boilerplate (no genuine source narrative)
+    auto_generated: bool = False
     h_2_reporter_comments: Optional[str] = None
     h_4_sender_comments: Optional[str] = None
     # 로컬 AI(Ollama)가 작성한 서술문 초안 — 사용자가 확인 후 채택해야 case_narrative_ko 에 반영됨

@@ -21,7 +21,7 @@ Each unique `(SUBJID, VISIT, RPTNO, FUNO)` tuple becomes an independent, Pydanti
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from typing import Any, Optional
 from uuid import uuid4
@@ -139,7 +139,7 @@ DECHALLENGE_CODE_MAP = {
 def _s(val: Any) -> str:
     if val is None:
         return ""
-    if isinstance(val, datetime):
+    if isinstance(val, date):  # datetime is a subclass of date
         return val.strftime("%Y-%m-%d")
     if isinstance(val, float) and val.is_integer():
         return str(int(val))
@@ -154,18 +154,81 @@ def _to_float(val: Any) -> Optional[float]:
     return float(m.group(0)) if m else None
 
 
+# ---------------------------------------------------------------------------
+# Header alias helpers (case-insensitive) shared by every sheet reader
+# ---------------------------------------------------------------------------
+
+TRUTHY_FLAGS = {"1", "y", "yes", "true", "checked", "예", "t", "o"}
+ONGOING_TOKENS = {"ongoing", "continuing", "continue", "투여중", "진행중", "지속", "지속중"}
+EXCEL_SERIAL_MIN, EXCEL_SERIAL_MAX = 20000, 70000
+
+
+def _ci_get(row: dict[str, Any], *aliases: str) -> str:
+    """Return the first non-empty value among `aliases` using case-insensitive header matching."""
+    if not row:
+        return ""
+    lowered = {str(k).strip().lower(): v for k, v in row.items()}
+    for a in aliases:
+        v = lowered.get(a.lower())
+        if v is None:
+            continue
+        sv = _s(v)
+        if sv:
+            return sv
+    return ""
+
+
+def _is_truthy(val: Any) -> bool:
+    return _s(val).lower() in TRUTHY_FLAGS
+
+
+def _flag_any(row: dict[str, Any], *aliases: str) -> bool:
+    return _is_truthy(_ci_get(row, *aliases))
+
+
+def _excel_serial_to_ymd(val: float) -> Optional[str]:
+    try:
+        return (date(1899, 12, 30) + timedelta(days=int(val))).strftime("%Y%m%d")
+    except (OverflowError, ValueError):
+        return None
+
+
 def normalize_cdms_excel_date(raw: Any) -> tuple[Optional[str], Optional[str]]:
-    """Normalize CDMS Excel dates including partial unknown tokens like `2025-01-UK` or `UKUK-UK-UK`.
+    """Normalize CDMS Excel dates (datetime/date, Excel serials, timestamps, partial `UK` tokens).
 
     Returns `(e2b_normalized, raw_display)`.
     """
+    if raw is None or isinstance(raw, bool):
+        return None, None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if EXCEL_SERIAL_MIN <= raw <= EXCEL_SERIAL_MAX:
+            ymd = _excel_serial_to_ymd(raw)
+            if ymd:
+                return ymd, f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
+
     s = _s(raw)
     if not s:
         return None, None
 
+    # Strip trailing timestamp / timezone: "2026-04-08 09:54:07 (UTC+9)", "2026-04-08T09:54:07Z"
+    s = re.sub(r"[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?.*$", "", s).strip()
+    if not s:
+        return None, None
+
+    # Excel serial stored as a digit string (e.g. "45999")
+    if re.fullmatch(r"\d{5}", s) and EXCEL_SERIAL_MIN <= int(s) <= EXCEL_SERIAL_MAX:
+        ymd = _excel_serial_to_ymd(int(s))
+        if ymd:
+            return ymd, f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
+
     raw_clean = s
     upper = s.upper()
-    if upper.startswith("UK") or upper in ("UNKNOWN", "NA", "N/A", "NOT REPORTED"):
+    if (
+        upper.startswith("UK")
+        or upper in ("UNKNOWN", "NA", "N/A", "NOT REPORTED")
+        or s.lower() in ONGOING_TOKENS
+        or s in ONGOING_TOKENS
+    ):
         return None, raw_clean
 
     # YYYY-MM-DD / YYYY-MM-UK / YYYY-UK-UK
@@ -187,7 +250,7 @@ def normalize_cdms_excel_date(raw: Any) -> tuple[Optional[str], Optional[str]]:
         return m_y.group(1), raw_clean
 
     digits = re.sub(r"\D", "", s)
-    if len(digits) in (4, 6, 8):
+    if len(digits) in (6, 8) and digits == s.strip():
         return digits, raw_clean
     return None, raw_clean
 
@@ -210,21 +273,71 @@ def _extract_substances_from_product(product_name: str) -> list[DrugSubstance]:
     return lookup_known_substances(product_name)
 
 
-def _parse_seriousness(text: str, death_flag: str) -> SeriousnessCriteria:
-    low = (text or "").lower()
-    death = death_flag == "1" or ("death" in low and "not" not in low) or "사망" in text
-    life = "life-threatening" in low or "life threatening" in low or "생명" in text
-    hosp = "hospitalization" in low or "입원" in text
-    disab = "disability" in low or "incapacity" in low or "장애" in text
-    cong = "congenital" in low or "birth defect" in low or "기형" in text
-    other = "other medically important" in low or "중요한 의학적" in text
+SERIOUSNESS_TEXT_COLS = ("SAEAESR", "SAESER", "SERIOUSNESS")
+SERIOUSNESS_FLAG_COLS: dict[str, tuple[str, ...]] = {
+    "death": ("SAEAEDTH1", "SAEAEDTH", "SAEAEDEAT"),
+    "life_threatening": ("SAEAELIFE", "SAEAESLIFE"),
+    "hospitalization": ("SAEAEHOSP", "SAEAESHOSP"),
+    "disability": ("SAEAESDISAB", "SAEAEDISAB"),
+    "congenital_anomaly": ("SAEAESCONG", "SAEAECONG"),
+    "other_medically_important": ("SAEAESMIE", "SAEAEMIE"),
+}
+# Numeric seriousness codes (single-column exports) follow the MRR checkbox order.
+SERIOUSNESS_CODE_ORDER = (
+    "death",
+    "life_threatening",
+    "hospitalization",
+    "disability",
+    "congenital_anomaly",
+    "other_medically_important",
+)
+
+SEVERITY_CODE_MAP = {"1": "Mild", "2": "Moderate", "3": "Severe"}
+
+CAUSALITY_CODE_MAP: dict[str, tuple[str, str]] = {
+    "1": ("Certain", "Related"),
+    "2": ("Probable / Likely", "Related"),
+    "3": ("Possible", "Related"),
+    "4": ("Unlikely", "Not Related"),
+    "5": ("Conditional / Unclassified", "Related"),
+    "6": ("Unassessable / Unclassifiable", "Related"),
+}
+
+
+def _parse_seriousness(text_or_row: Any, death_flag: str = "") -> SeriousnessCriteria:
+    """Parse SAE criteria from a free-text/code string OR a whole `SAE_AE` row dict.
+
+    Supports a single text/code column (`SAEAESR`, ...) and separate ICH boolean flag columns.
+    Flag values follow CDMS semantics: only `1/Y/Yes/True/Checked/예` are truthy (`2` means No).
+    """
+    row: dict[str, Any] = text_or_row if isinstance(text_or_row, dict) else {}
+    text = _ci_get(row, *SERIOUSNESS_TEXT_COLS) if row else str(text_or_row or "")
+    low = text.lower()
+    found = {
+        "death": ("death" in low and "not" not in low) or "사망" in text,
+        "life_threatening": "life-threatening" in low or "life threatening" in low or "생명" in text,
+        "hospitalization": "hospitalization" in low or "입원" in text,
+        "disability": "disability" in low or "incapacity" in low or "장애" in text,
+        "congenital_anomaly": "congenital" in low or "birth defect" in low or "기형" in text,
+        "other_medically_important": "other medically important" in low or "중요한 의학적" in text,
+    }
+    # Numeric codes ("3" or "1,3") — only when the whole cell is a code list
+    if text and re.fullmatch(r"\s*[1-6](?:\s*[,;/]\s*[1-6])*\s*", text):
+        for code in re.findall(r"[1-6]", text):
+            found[SERIOUSNESS_CODE_ORDER[int(code) - 1]] = True
+    if row:
+        for field, cols in SERIOUSNESS_FLAG_COLS.items():
+            if _flag_any(row, *cols):
+                found[field] = True
+    if death_flag and _is_truthy(death_flag):
+        found["death"] = True
     return SeriousnessCriteria(
-        death=death,
-        life_threatening=life,
-        hospitalization=hosp,
-        disability=disab,
-        congenital_anomaly=cong,
-        other_medically_important=other,
+        death=found["death"],
+        life_threatening=found["life_threatening"],
+        hospitalization=found["hospitalization"],
+        disability=found["disability"],
+        congenital_anomaly=found["congenital_anomaly"],
+        other_medically_important=found["other_medically_important"],
     )
 
 
@@ -233,12 +346,56 @@ def _map_causality(raw: str) -> tuple[Optional[str], Optional[str]]:
     if not s:
         return None, None
     key = s.lower()
+    if key in CAUSALITY_CODE_MAP:
+        return CAUSALITY_CODE_MAP[key]
     if key in CAUSALITY_MAP:
         return CAUSALITY_MAP[key]
     for k, val in CAUSALITY_MAP.items():
         if k in key:
             return val
     return None, None
+
+
+def _map_severity(raw: str) -> Optional[str]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    return SEVERITY_CODE_MAP.get(s, s)
+
+
+def _map_sex(raw: str) -> Optional[str]:
+    s = (raw or "").strip().lower()
+    if s in ("1", "m", "male", "남", "남성", "남자"):
+        return "1"
+    if s in ("2", "f", "female", "여", "여성", "여자"):
+        return "2"
+    return None
+
+
+AE_STRUCTURED_HEADERS = {
+    h.upper()
+    for h in (
+        "SAEAEREL SAEREL SAEAECOU SAEAEOUT SAEAEDEAT SAEDEATDT SAEDEACAU SAEAEAUT SAEAESR SAEAEITS "
+        "SAEAESER SAEAEONG SAEAEHOSP SAEAEDTH SAEAEDTH1 SAEAESDISAB SAEAESCONG SAEAESMIE SAENAEDTH "
+        "SAEAETERM SAEAESTDT SAEAESTDAT SAEAEENDT SAEAEENDAT SAEADT SAESER SAEAELIFE SAEAESLIFE "
+        "SAEAESHOSP SAEAEDISAB SAEAECONG SAEAEMIE SAETYPE SAETYFU SAENOTC SAENOTCO SAEHAMDT SAEHDIDT"
+    ).split()
+}
+AE_DETAIL_ALIASES = (
+    "SAEAECOM", "SAEAEDESC", "SAEAEDET", "SAEAENAR", "SAEAENARR", "SAEAECOMT",
+    "이상사례상세", "상세내용", "발현경위", "경과",
+)
+AE_DETAIL_FALLBACK_COL_INDEX = 17  # Excel column R (0-based)
+
+
+def _extract_ae_detail(ae_row: dict[str, Any], col_r_header: Optional[str]) -> str:
+    """AE detailed narrative: header aliases first, then a safe Column-R fallback."""
+    detail = _ci_get(ae_row, *AE_DETAIL_ALIASES)
+    if detail:
+        return detail
+    if col_r_header and col_r_header.strip().upper() not in AE_STRUCTURED_HEADERS:
+        return _ci_get(ae_row, col_r_header)
+    return ""
 
 
 def _map_action_taken(raw: str) -> Optional[str]:
@@ -279,6 +436,30 @@ def _read_sheet_dicts(wb: openpyxl.Workbook, sheet_name: str) -> list[dict[str, 
         if any(v for v in d.values()):
             out.append(d)
     return out
+
+
+def _sheet_header_at(wb: openpyxl.Workbook, sheet_name: str, index: int) -> Optional[str]:
+    """Header text at 0-based column `index` of a sheet (None if the sheet/column does not exist)."""
+    if sheet_name not in wb.sheetnames:
+        return None
+    first = next(wb[sheet_name].iter_rows(min_row=1, max_row=1, values_only=True), None)
+    if not first or len(first) <= index:
+        return None
+    return _s(first[index]) or None
+
+
+def _build_pi_fallback_index(
+    pi_rows_by_key: dict[CaseKey, list[dict[str, str]]],
+) -> tuple[dict[tuple[str, str], dict[str, str]], dict[str, dict[str, str]]]:
+    """Index SAE_PI rows by (SUBJID, VISIT) and SUBJID for exports with only one PI row per subject."""
+    by_subj_visit: dict[tuple[str, str], dict[str, str]] = {}
+    by_subj: dict[str, dict[str, str]] = {}
+    for (subjid, visit, _rpt, _fu), rows in pi_rows_by_key.items():
+        if not rows:
+            continue
+        by_subj_visit.setdefault((subjid, visit), rows[0])
+        by_subj.setdefault(subjid, rows[0])
+    return by_subj_visit, by_subj
 
 
 def _case_key(row: dict[str, str]) -> CaseKey:
@@ -381,6 +562,38 @@ def _is_cdms_multisheet_workbook(wb: openpyxl.Workbook) -> bool:
     return len(names.intersection({"SAE_PI", "SAE_RI", "SAE_SI", "SAE_AE", "SAE_IP"})) >= 3
 
 
+_CM_COLS = {
+    "product": ("SAECMTRT", "CMTRT"),
+    "start": ("SAECMSTDT", "SAECMSTDAT", "CMSTDAT", "CMSTDT"),
+    "end": ("SAECMENDT", "SAECMENDAT", "CMENDAT", "CMENDT"),
+    "ongoing": ("SAECMTO", "SAECMONGO", "SAECMONG"),
+    "indication": ("SAECMIND", "SAECMINDC", "CMINDC"),
+    "freq": ("SAECMFREQ", "SAECMFRQ", "CMFREQ"),
+    "route": ("SAECMROU", "SAECMROUTE", "CMROUTE"),
+    "dose": ("SAECMDOSE",),
+    "unit": ("SAECMUNIT",),
+}
+_RE_COLS = {
+    "product": ("SAERETRT",),
+    "start": ("SAERESTDT", "SAERESTDAT"),
+    "end": ("SAEREENDT", "SAEREENDAT"),
+    "ongoing": ("SAERETO", "SAEREONGO"),
+    "indication": ("SAEREIND", "SAEREINDC"),
+    "freq": ("SAEREFREQ",),
+    "route": ("SAEREROU", "SAEREROUTE"),
+    "dose": ("SAEREDOSE",),
+    "unit": ("SAEREUNIT",),
+}
+
+
+def _meaningful_lab_comment(raw: str) -> Optional[str]:
+    """SAELBCOM is kept only when descriptive (range / report text); bare 1-digit NCS/CS flags are dropped."""
+    s = (raw or "").strip()
+    if not s or re.fullmatch(r"\d", s):
+        return None
+    return s
+
+
 def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseRecord]:
     """Parse a CDMS multi-SAE Excel workbook into Pydantic-validated CaseRecord objects (100% Zero-AI & Zero-PII)."""
     from app.services.extractor import build_field_flags, evaluate_icsr_validity
@@ -401,14 +614,23 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
         name: _group_by_key(_read_sheet_dicts(wb, name)) for name in sheet_names
     }
 
-    # Preserve canonical case order from SAE_PI / SAE_RI / SAE_AE
+    # Preserve canonical case order from SAE_RI / SAE_AE / SAE_SI. SAE_PI is study-level metadata and may hold
+    # only one row per subject, so it only contributes keys for subjects not covered by any other anchor
+    # (never creating empty ghost cases next to real ones).
     ordered_keys: list[CaseKey] = []
     seen: set[CaseKey] = set()
-    for anchor in ("SAE_PI", "SAE_RI", "SAE_AE", "SAE_SI"):
+    for anchor in ("SAE_RI", "SAE_AE", "SAE_SI"):
         for k in grouped[anchor].keys():
             if k not in seen:
                 seen.add(k)
                 ordered_keys.append(k)
+    covered_subjects = {k[0] for k in ordered_keys}
+    for k in grouped["SAE_PI"].keys():
+        if k not in seen and k[0] not in covered_subjects:
+            seen.add(k)
+            ordered_keys.append(k)
+    pi_by_subj_visit, pi_by_subj = _build_pi_fallback_index(grouped["SAE_PI"])
+    ae_col_r_header = _sheet_header_at(wb, "SAE_AE", AE_DETAIL_FALLBACK_COL_INDEX)
 
     if not ordered_keys:
         raise ValueError("엑셀 파일에서 유효한 SAE 케이스(SUBJID)를 찾지 못했습니다.")
@@ -419,7 +641,12 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
 
     for idx_case, key in enumerate(ordered_keys, start=1):
         subjid, visit, rptno, funo = key
-        pi = (grouped["SAE_PI"].get(key) or [{}])[0]
+        pi = (
+            (grouped["SAE_PI"].get(key) or [None])[0]
+            or pi_by_subj_visit.get((subjid, visit))
+            or pi_by_subj.get(subjid)
+            or {}
+        )
         ri = (grouped["SAE_RI"].get(key) or [{}])[0]
         si = (grouped["SAE_SI"].get(key) or [{}])[0]
         ae_rows = grouped["SAE_AE"].get(key) or [{}]
@@ -442,9 +669,17 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
 
         is_followup = ri.get("SAERET") == "2" or ae.get("SAETYPE") == "2" or (funo.isdigit() and int(funo) > 1)
         fu_num = ri.get("SAEREFO") or ae.get("SAETYFU") or (str(int(funo) - 1) if is_followup and funo.isdigit() else None)
-        mgmt_no = ri.get("SAERSAN") or (f"{protocol}_{subjid}_{rptno.zfill(2)}_{funo.zfill(2)}" if protocol else None)
-        aware_norm, _ = normalize_cdms_excel_date(ae.get("SAEADT") or gv.get("SAESGDT"))
-        aware_dash = _iso_dash_date(ae.get("SAEADT") or gv.get("SAESGDT"))
+        mgmt_no = _ci_get(ri, "SAERSAN", "SAESPONO", "SAEMGTNO", "SAEMNGNO") or (
+            f"{protocol}_{subjid}_{rptno.zfill(2)}_{funo.zfill(2)}" if protocol else None
+        )
+        aware_raw = (
+            _ci_get(ae, "SAEADT")
+            or _ci_get(ri, "SAEPIDAT", "SAEAWDAT")
+            or _ci_get(gv, "SAESGDT")
+            or _ci_get(gi, "SAEINVDT")
+        )
+        aware_norm, _ = normalize_cdms_excel_date(aware_raw)
+        aware_dash = _iso_dash_date(aware_raw)
 
         safety_report = SafetyReportInfo(
             c_1_1_sender_case_id=mgmt_no,
@@ -461,7 +696,8 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
             ae_sequence_no=rptno.zfill(2) if rptno.isdigit() else (rptno or None),
         )
 
-        inv_name = gv.get("SAESGNM") or gi.get("SAEIVNA") or None
+        # NOTE: `SAEIVNA` is the "NA" checkbox column of SAE_GI, never an investigator name.
+        inv_name = _ci_get(gv, "SAESGNM") or _ci_get(gi, "SAEINVM", "SAEINVNM", "SAEINVNAME") or None
         inv_phone = gv.get("SAESGTE") or gi.get("SAEINVTE") or None
         inv_email = gv.get("SAESGEM") or gi.get("SAEINVEM") or None
 
@@ -473,6 +709,7 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
             subject_id=si.get("SAESUBJ") or subjid,
             subject_initials=si.get("SAEINIT") or None,
             principal_investigator=inv_name,
+            investigational_product=(pi.get("SAEIPO") or "").strip() or None,
         )
 
         reporters = [
@@ -513,10 +750,8 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                 )
             )
 
-        sex_raw = si.get("SAESEX", "").strip()
-        sex_code = "1" if sex_raw in ("1", "M", "Male", "남") else ("2" if sex_raw in ("2", "F", "Female", "여") else None)
-        dob_norm, dob_raw = normalize_cdms_excel_date(si.get("SAEBIR"))
-        death_flag = ae.get("SAEAEDEAT", "")
+        sex_code = _map_sex(_ci_get(si, "SAESEX", "SEX"))
+        dob_norm, dob_raw = normalize_cdms_excel_date(_ci_get(si, "SAEBIR", "SAEBRTHDAT", "SAEDOB", "BRTHDAT"))
         death_date_norm, _ = normalize_cdms_excel_date(ae.get("SAEDEATDT"))
         death_info = DeathInfo(
             d_9_1_date_of_death=death_date_norm,
@@ -540,20 +775,26 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
         # Reactions
         reactions: list[ReactionItem] = []
         action_from_ae = _map_action_taken(ae.get("SAEAECOU", ""))
+        ip_actions = [_map_action_taken(r.get("SAEIPACN", "")) for r in ip_rows]
+        ip_action_codes = [a for a in ip_actions if a]
         for rx_i, ar in enumerate(ae_rows, start=1):
             term_raw = ar.get("SAEAETERM", "").strip()
             if not term_raw:
                 continue
             ko, en = split_bilingual_term(term_raw)
-            ae_st_norm, _ = normalize_cdms_excel_date(ar.get("SAEAESTDT"))
-            ae_en_norm, _ = normalize_cdms_excel_date(ar.get("SAEAEENDT"))
-            ser = _parse_seriousness(ar.get("SAEAESR", ""), ar.get("SAEAEDEAT", ""))
-            who_c, bin_c = _map_causality(ar.get("SAEAEREL", ""))
+            ae_st_norm, _ = normalize_cdms_excel_date(_ci_get(ar, "SAEAESTDT", "SAEAESTDAT", "AESTDAT", "AESTDT"))
+            ae_en_norm, _ = normalize_cdms_excel_date(_ci_get(ar, "SAEAEENDT", "SAEAEENDAT", "AEENDAT", "AEENDT"))
+            ser = _parse_seriousness(ar)
+            who_c, bin_c = _map_causality(_ci_get(ar, "SAEAEREL", "SAEREL"))
             timeline: list[str] = []
             if ar.get("SAEHAMDT") or ar.get("SAEHDIDT"):
                 timeline.append(f"입원기간: {ar.get('SAEHAMDT') or '미기재'} ~ {ar.get('SAEHDIDT') or '진행중'}")
-            if nc.get("SAEDE"):
-                timeline.append(nc["SAEDE"])
+            nc_de = (nc.get("SAEDE") or "").strip()
+            if nc_de:
+                timeline.append(nc_de)
+            ae_detail = _extract_ae_detail(ar, ae_col_r_header).strip()
+            if ae_detail and ae_detail != nc_de:
+                timeline.append(ae_detail)
 
             meddra = MedDRACoding(coding_source="reviewer_manual", verified_by_reviewer=False)
             if en or (not ko and term_raw):
@@ -581,7 +822,7 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                     e_i_5_end_date=ae_en_norm,
                     e_i_7_outcome=_map_outcome(ar.get("SAEAEOUT", "")),  # type: ignore[arg-type]
                     e_i_8_medical_confirmation=True,
-                    severity_grade=ar.get("SAEAEITS") or None,
+                    severity_grade=_map_severity(_ci_get(ar, "SAEAEITS", "SAEAESER", "SAEAESEV")),
                     investigator_causality_who_umc=who_c,
                     investigator_causality_binary=bin_c,  # type: ignore[arg-type]
                     clinical_course_timeline=timeline,
@@ -592,21 +833,34 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
         # Drugs: Suspect (SAE_IP grouped by product name to keep multiple dosing rows clean)
         drugs: list[DrugItem] = []
         suspect_by_name: dict[str, DrugItem] = {}
+        pi_product = (pi.get("SAEIPO") or "").strip()
         for r in ip_rows:
-            prod = (r.get("SAEIP") or pi.get("SAEIPO") or "").strip()
+            raw_prod = _ci_get(r, "SAEIP")
+            # Code-mode exports store a numeric code (e.g. "6") in SAEIP — resolve the product name from SAE_PI.
+            if not raw_prod or raw_prod.isdigit():
+                prod = pi_product or ("" if not raw_prod else raw_prod)
+            else:
+                prod = raw_prod
+            prod = prod.strip()
             if not prod:
                 continue
-            st_norm, _ = normalize_cdms_excel_date(r.get("SAEIPSTDT"))
-            en_norm, _ = normalize_cdms_excel_date(r.get("SAEIPENDT"))
+            st_norm, _ = normalize_cdms_excel_date(_ci_get(r, "SAEIPSTDT", "SAEIPSTDAT", "IPSTDAT", "IPSTDT"))
+            en_raw = _ci_get(r, "SAEIPENDT", "SAEIPENDAT", "IPENDAT", "IPENDT")
+            en_norm, _ = normalize_cdms_excel_date(en_raw)
+            is_ongoing_flag = _flag_any(r, "SAEIPONGO", "SAEIPONG", "SAEIPTO") or en_raw.strip().lower() in ONGOING_TOKENS
+            ongoing = True if (is_ongoing_flag and not en_norm) else (False if en_norm else None)
             dose_val = r.get("SAEIPDOSE") or None
             dose_unit = r.get("SAEIPUNIT") or None
             route = r.get("SAEIPROU") or None
+            freq = _ci_get(r, "SAEIPFREQ", "SAEIPFRQ") or None
             dos_text = " ".join(p for p in [f"{dose_val or ''}{dose_unit or ''}".strip(), route or ""] if p) or None
             dosage = DrugDosage(
                 dose_value=dose_val,
                 dose_unit=dose_unit,
+                frequency_text=freq,
                 start_date=st_norm,
                 end_date=en_norm,
+                ongoing=ongoing,
                 route=route,
                 route_e2b_code=map_route_to_e2b_code(route),
                 dosage_text=dos_text,
@@ -624,52 +878,67 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                             reporter_causality=reactions[0].investigator_causality_who_umc,
                         )
                     )
+                ind_raw = _ci_get(r, "SAEIPINDC", "SAEIPIND")
+                indications = (
+                    [DrugIndication(verbatim=ind_raw, indication_ko=ind_raw, indication_en=None)] if ind_raw else []
+                )
                 item = DrugItem(
                     id=f"drug-{len(drugs) + 1}",
                     g_k_1_characterization="1",
                     g_k_2_2_medicinal_product_name=prod,
                     g_k_2_3_r_substances=_extract_substances_from_product(prod),
                     g_k_4_r_dosage=[dosage],
-                    g_k_8_action_taken=action_from_ae,  # type: ignore[arg-type]
+                    g_k_7_r_indications=indications,
+                    g_k_8_action_taken=_map_action_taken(r.get("SAEIPACN", "")) or action_from_ae,  # type: ignore[arg-type]
                     rechallenge_result=rech,
                     g_k_9_i_drug_reaction_matrix=matrix,
                 )
                 suspect_by_name[prod] = item
                 drugs.append(item)
             else:
-                suspect_by_name[prod].g_k_4_r_dosage.append(dosage)
+                existing = suspect_by_name[prod]
+                existing.g_k_4_r_dosage.append(dosage)
+                if not existing.g_k_7_r_indications:
+                    ind_raw = _ci_get(r, "SAEIPINDC", "SAEIPIND")
+                    if ind_raw:
+                        existing.g_k_7_r_indications = [
+                            DrugIndication(verbatim=ind_raw, indication_ko=ind_raw, indication_en=None)
+                        ]
 
         # Fallback if SAE_IP empty but SAE_PI has SAEIPO
-        if not drugs and pi.get("SAEIPO"):
-            prod = pi["SAEIPO"].strip()
+        if not drugs and pi_product:
+            prod = pi_product
             drugs.append(
                 DrugItem(
                     id="drug-1",
                     g_k_1_characterization="1",
                     g_k_2_2_medicinal_product_name=prod,
                     g_k_2_3_r_substances=_extract_substances_from_product(prod),
-                    g_k_8_action_taken=action_from_ae,  # type: ignore[arg-type]
+                    g_k_8_action_taken=(ip_action_codes[0] if ip_action_codes else action_from_ae),  # type: ignore[arg-type]
                 )
             )
 
         # Concomitant medications (SAE_CM) & Related medications (SAE_RE)
-        for char_code, rows_src, p_col, st_col, en_col, ind_col, unit_col, dose_col, rou_col, to_col in [
-            ("2", cm_rows, "SAECMTRT", "SAECMSTDT", "SAECMENDT", "SAECMIND", "SAECMUNIT", "SAECMDOSE", "SAECMROU", "SAECMTO"),
-            ("3", re_rows, "SAERETRT", "SAERESTDT", "SAEREENDT", "SAEREIND", "SAEREUNIT", "SAEREDOSE", "SAERETO", "SAERETS"),
+        for char_code, rows_src, cols in [
+            ("2", cm_rows, _CM_COLS),
+            ("3", re_rows, _RE_COLS),
         ]:
             for r in rows_src:
-                prod = r.get(p_col, "").strip()
+                prod = _ci_get(r, *cols["product"]).strip()
                 if not prod:
                     continue
-                st_norm, _ = normalize_cdms_excel_date(r.get(st_col))
-                en_norm, _ = normalize_cdms_excel_date(r.get(en_col))
-                ind_raw = r.get(ind_col, "").strip()
+                st_norm, _ = normalize_cdms_excel_date(_ci_get(r, *cols["start"]))
+                en_raw = _ci_get(r, *cols["end"])
+                en_norm, _ = normalize_cdms_excel_date(en_raw)
+                ind_raw = _ci_get(r, *cols["indication"]).strip()
                 ind_ko, ind_en = clean_concomitant_indication(ind_raw)
-                dose_val = r.get(dose_col) or None
-                dose_unit = r.get(unit_col) or None
-                route = r.get(rou_col) or None
+                dose_val = _ci_get(r, *cols["dose"]) or None
+                dose_unit = _ci_get(r, *cols["unit"]) or None
+                route = _ci_get(r, *cols["route"]) or None
+                freq = _ci_get(r, *cols["freq"]) or None
                 dos_text = " ".join(x for x in [dose_val, dose_unit] if x) or None
-                ongoing = True if r.get(to_col) == "1" else (False if en_norm else None)
+                is_ongoing_flag = _flag_any(r, *cols["ongoing"]) or en_raw.strip().lower() in ONGOING_TOKENS
+                ongoing = True if (is_ongoing_flag and not en_norm) else (False if en_norm else None)
                 indications = []
                 if ind_raw:
                     indications.append(
@@ -689,6 +958,7 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                             DrugDosage(
                                 dose_value=dose_val,
                                 dose_unit=dose_unit,
+                                frequency_text=freq,
                                 start_date=st_norm,
                                 end_date=en_norm,
                                 ongoing=ongoing,
@@ -708,7 +978,8 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
             result_raw = r.get("SAELBRUL", "").strip()
             if not test_name and not result_raw:
                 continue
-            dt_norm, _ = normalize_cdms_excel_date(r.get("SAELBDT"))
+            dt_norm, _ = normalize_cdms_excel_date(_ci_get(r, "SAELBDT", "SAELBDAT", "LBDAT", "LBDT"))
+            lab_comment = _meaningful_lab_comment(_ci_get(r, "SAELBCOM"))
             is_numeric = bool(re.fullmatch(r"[<>≤≥]?\s*-?\d+(?:\.\d+)?", result_raw))
             labs.append(
                 TestResultItem(
@@ -720,6 +991,7 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                     f_r_3_4_unstructured_result=None if is_numeric else (result_raw or None),
                     f_r_4_normal_low=r.get("SAELBL") or None,
                     f_r_5_normal_high=r.get("SAELBU") or None,
+                    f_r_6_comments=lab_comment,
                 )
             )
         labs.sort(key=lambda x: (x.f_r_1_test_date or "99999999", x.f_r_2_1_test_name or ""))
@@ -782,6 +1054,8 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
             existing_ko=nc.get("SAEDE", ""),
             reporter_comment=nc.get("SAECOMT") or None,
         )
+        # The KO summary is boilerplate unless a real source narrative (SAE_NC.SAEDE) was supplied.
+        narratives.auto_generated = not (nc.get("SAEDE") or "").strip()
 
         sections_for_md = {
             name: grouped[name].get(key, [])

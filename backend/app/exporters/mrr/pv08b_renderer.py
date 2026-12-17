@@ -215,6 +215,31 @@ def _set_paragraph_lines(cell, lines: list[tuple[str, bool]]) -> None:
         _add_mixed_font_runs(p, text, font_size=base_size, bold=is_bold)
 
 
+def _dosing_periods(dosages: list) -> list[tuple[str, str, str]]:
+    """Return `(frequency, start, end)` display tuples for every meaningful dosing period.
+
+    A single dosage renders exactly as before. With multiple dosages, undated/duplicate entries are
+    skipped when dated entries exist so no later dosing period is dropped or shown as `미기재`.
+    """
+    def _fmt(dos) -> tuple[str, str, str]:
+        freq = dos.frequency_text or ""
+        s_dt = _fmt_dash_date(dos.start_date)
+        e_dt = "ongoing" if dos.ongoing else (_fmt_dash_date(dos.end_date) if dos.end_date else "미기재")
+        return freq, s_dt, e_dt
+
+    if not dosages:
+        return [("", "미기재", "미기재")]
+    if len(dosages) == 1:
+        return [_fmt(dosages[0])]
+    dated = [d for d in dosages if d.start_date or d.end_date or d.ongoing]
+    out: list[tuple[str, str, str]] = []
+    for d in (dated or dosages[:1]):
+        item = _fmt(d)
+        if item not in out:
+            out.append(item)
+    return out
+
+
 def build_mrr_filename(case: CaseRecord) -> str:
     """Build output filename: (MRR) {ProtocolNo}_{SubjectNo}_{AESeq}_{AETerm_EN}_draft.docx."""
     e2b = case.e2b
@@ -454,11 +479,10 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         ),
     ]
     for sd in suspect_drugs:
-        dos = sd.g_k_4_r_dosage[0] if sd.g_k_4_r_dosage else None
-        freq = (dos.frequency_text if dos else None) or ""
-        s_dt = _fmt_dash_date(dos.start_date if dos else None)
-        e_dt = "ongoing" if (dos and dos.ongoing) else (_fmt_dash_date(dos.end_date) if (dos and dos.end_date) else "미기재")
-        ae_info_lines.append((f"의심약물: {sd.g_k_2_2_medicinal_product_name or '미기재'} {freq} ({s_dt} ~ {e_dt})".strip(), False))
+        for freq, s_dt, e_dt in _dosing_periods(sd.g_k_4_r_dosage):
+            ae_info_lines.append(
+                (f"의심약물: {sd.g_k_2_2_medicinal_product_name or '미기재'} {freq} ({s_dt} ~ {e_dt})".strip(), False)
+            )
 
     ae_info_lines.append(("병용약물", True))
     if concom_drugs:
@@ -531,6 +555,9 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     if timeline:
         for item in timeline:
             _append_p(r15_cell, f"• {item}")
+    elif case.narratives.auto_generated:
+        # Auto-built summary boilerplate is not source clinical course — it is shown in Row 16 instead.
+        _append_p(r15_cell, "경과 미기재")
     else:
         _append_p(r15_cell, case.narratives.case_narrative_ko or case.narratives.h_1_case_narrative_en or "경과 미기재")
 
@@ -593,6 +620,15 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     for line in (ma.expectedness.rationale or "최신 허가사항 기준 예측성 평가 미기재").splitlines():
         if line.strip():
             eval_lines.append((line.strip(), False))
+
+    if case.source_document.source_format == "excel":
+        auto_lines = [ln.strip() for ln in (ma.seriousness.rationale or "").splitlines() if ln.strip()]
+        if case.narratives.auto_generated and case.narratives.case_narrative_ko.strip():
+            auto_lines.append(case.narratives.case_narrative_ko.strip())
+        if auto_lines:
+            eval_lines.append(("", False))
+            eval_lines.append(("[자동 요약 및 중대성 평가]", True))
+            eval_lines.extend((ln, False) for ln in auto_lines)
 
     _set_paragraph_lines(t0.rows[16].cells[1], eval_lines)
 

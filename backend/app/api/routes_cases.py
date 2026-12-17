@@ -297,6 +297,7 @@ async def save_narrative(case_id: str, payload: NarrativeSavePayload) -> CaseRec
     """사용자가 최종 수정한 서술문을 저장 → MRR(.docx) 본문 및 E2B(R3) H.1 에 반영된다."""
     case = _get_case_or_404(case_id)
     case.narratives.case_narrative_ko = payload.ko.strip()
+    case.narratives.auto_generated = False
     case.narratives.h_1_case_narrative_en = payload.en.strip()
     repo.save(case)
     return case
