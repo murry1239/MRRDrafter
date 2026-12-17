@@ -241,6 +241,25 @@ def test_step4_terms_keep_zero_pii_and_date_masking(tmp_path):
     assert "2026-05-21" not in payload["causality"]["rationale"] and notes
 
 
+def test_step4_terms_enforce_80_char_limit(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+
+    # 정확히 80자 키워드는 허용
+    ok_term = "A" * 80
+    payload, _, _ = la.build_payload(c, art, tmp_path, drug_terms=[ok_term], ae_terms=[ok_term])
+    assert payload["drug_substances"] == [ok_term]
+    assert payload["adverse_events"] == [ok_term]
+
+    # 80자 초과 의심약물명·이상사례명은 외부 AI 전송 차단
+    too_long = "B" * 81
+    with pytest.raises(la.PayloadPolicyError, match="80자"):
+        la.build_payload(c, art, tmp_path, drug_terms=[too_long], ae_terms=["Chest pain"])
+    with pytest.raises(la.PayloadPolicyError, match="80자"):
+        la.build_payload(c, art, tmp_path, drug_terms=["Atorvastatin"], ae_terms=[too_long])
+
+
 @pytest.mark.asyncio
 async def test_stream_summary_sends_step4_terms_and_anchored_prompt(tmp_path):
     c = _case()

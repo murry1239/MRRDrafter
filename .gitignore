@@ -12,12 +12,16 @@ venv/
 .env.local
 
 # Local runtime data, user API settings, audit logs & generated exports
+/data/
 backend/data/
 backend/data/cases/
 backend/data/uploads/
 backend/data/exports/
 backend/data/ai_settings.json
 backend/data/egress_log.jsonl
+
+# Distribution ZIP archives
+MRRDrafter-*.zip
 
 # Node / Frontend
 frontend/node_modules/
@@ -40,7 +44,18 @@ data/meddra*.db
 *.asc
 MedDRA*/
 
-# MRR 95% evaluation scratch outputs & Office temp lock files
-eval_samples/output/
+# MRR 95% evaluation datasets, scratch outputs & Office temp lock files
+# Keep only eval_samples/README.md and case_01~03/.gitkeep tracked; block all real SAE/MRR files
+eval_samples/*
+!eval_samples/README.md
+!eval_samples/case_01/
+!eval_samples/case_02/
+!eval_samples/case_03/
+eval_samples/case_01/*
+eval_samples/case_02/*
+eval_samples/case_03/*
+!eval_samples/case_01/.gitkeep
+!eval_samples/case_02/.gitkeep
+!eval_samples/case_03/.gitkeep
 ~$*.docx
 ~$*.xlsx

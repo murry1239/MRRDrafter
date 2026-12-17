@@ -115,3 +115,15 @@ def test_summarize_route_sends_step4_step5_only_and_blocks_expectedness_pii(tmp_
     r2 = TestClient(app).post(f"/api/cases/{c2.case_id}/literature-survey/summarize")
     evs2 = [json.loads(x) for x in r2.text.splitlines() if x.strip()]
     assert "error" in evs2[-1] and not llm2.calls
+
+
+def test_summarize_route_blocks_overlong_terms(tmp_path, monkeypatch):
+    llm = FakeLLM()
+    _, c = _setup(tmp_path, monkeypatch, llm)
+    r = TestClient(app).post(
+        f"/api/cases/{c.case_id}/literature-survey/summarize",
+        json={"drug_terms": ["X" * 81], "ae_terms": ["Chest pain"]},
+    )
+    assert r.status_code == 200
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert "error" in evs[-1] and "80자" in evs[-1]["error"] and not llm.calls

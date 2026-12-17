@@ -19,7 +19,7 @@ from typing import AsyncIterator, Iterable, Optional
 from app.schemas.assessment import PubMedArticle
 from app.schemas.case import CaseRecord
 from app.services import reference_store
-from app.services.egress_guard import _PATTERNS, extract_case_forbidden_tokens, log_egress
+from app.services.egress_guard import _MAX_TERM_LEN, _PATTERNS, extract_case_forbidden_tokens, log_egress
 from app.services.llm.base import BaseLLMProvider
 
 TASK = "lit_4mrr_analyze"
@@ -201,6 +201,11 @@ def build_payload(
     substances: list[str] = []
     for x in resolve_drug_terms(case, drug_terms):
         cleaned, n_d = sanitize_user_text(x, case, "의심약물명")
+        if len(x) > _MAX_TERM_LEN or len(cleaned) > _MAX_TERM_LEN:
+            raise PayloadPolicyError(
+                f"의심약물명 항목이 너무 깁니다({max(len(x), len(cleaned))}자 > {_MAX_TERM_LEN}자). "
+                "문장이나 원문이 아닌 의심약물명 키워드만 입력해 주세요."
+            )
         substances.append(cleaned)
         for note in n_d:
             if note not in notes:
@@ -208,6 +213,11 @@ def build_payload(
     events: list[str] = []
     for x in resolve_ae_terms(case, ae_terms):
         cleaned, n_e = sanitize_user_text(x, case, "이상사례명")
+        if len(x) > _MAX_TERM_LEN or len(cleaned) > _MAX_TERM_LEN:
+            raise PayloadPolicyError(
+                f"이상사례명 항목이 너무 깁니다({max(len(x), len(cleaned))}자 > {_MAX_TERM_LEN}자). "
+                "문장이나 원문이 아닌 이상사례명 키워드만 입력해 주세요."
+            )
         events.append(cleaned)
         for note in n_e:
             if note not in notes:
