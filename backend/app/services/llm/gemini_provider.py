@@ -14,7 +14,7 @@ from app.services.llm.base import BaseLLMProvider, parse_json_response
 class GeminiProvider(BaseLLMProvider):
     provider_name = "gemini"
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         if not api_key:
             raise ValueError("GEMINI_API_KEY is required for GeminiProvider.")
         self.model_name = model

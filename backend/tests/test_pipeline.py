@@ -314,8 +314,9 @@ def test_ai_settings_api_and_key_links():
     assert "1234567890" not in str(updated)
 
     # Clear key and restore default gemini provider
+    assert providers["gemini"]["default_model"] == "gemini-3.5-flash-lite"
     client.put("/api/settings/ai", json={"active_provider": "openai", "clear_api_key": True})
-    client.put("/api/settings/ai", json={"active_provider": "gemini", "model": "gemini-2.5-flash"})
+    client.put("/api/settings/ai", json={"active_provider": "gemini", "model": "gemini-3.5-flash-lite"})
 
 
 def test_second_edc_layout_and_88_concomitant_drugs():
