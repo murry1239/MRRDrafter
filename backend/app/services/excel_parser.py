@@ -65,6 +65,7 @@ from app.services.cdms_parser import (
     map_route_to_e2b_code,
     split_bilingual_term,
 )
+from app.services.causality_assessment import build_suspect_assessment
 from app.services.meddra_service import normalize_meddra_coding
 
 
@@ -868,16 +869,17 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
             if prod not in suspect_by_name:
                 rech = DECHALLENGE_CODE_MAP.get(r.get("SAEIPRM", ""), None)
                 dech = DECHALLENGE_CODE_MAP.get(r.get("SAEIPRED", ""), None)
-                matrix = []
-                if reactions:
-                    matrix.append(
-                        DrugReactionAssessment(
-                            reaction_id=reactions[0].id,
-                            dechallenge_result=dech,
-                            rechallenge_result=rech,
-                            reporter_causality=reactions[0].investigator_causality_who_umc,
-                        )
+                rx0 = reactions[0] if reactions else None
+                matrix = [
+                    build_suspect_assessment(
+                        rx0.id if rx0 else None,
+                        result=rx0.investigator_causality_who_umc if rx0 else None,
+                        who_umc=rx0.investigator_causality_who_umc if rx0 else None,
+                        binary=rx0.investigator_causality_binary if rx0 else None,
+                        dechallenge_result=dech,
+                        rechallenge_result=rech,
                     )
+                ]
                 ind_raw = _ci_get(r, "SAEIPINDC", "SAEIPIND")
                 indications = (
                     [DrugIndication(verbatim=ind_raw, indication_ko=ind_raw, indication_en=None)] if ind_raw else []
@@ -915,6 +917,14 @@ def extract_cases_from_excel(excel_bytes: bytes, filename: str) -> list[CaseReco
                     g_k_2_2_medicinal_product_name=prod,
                     g_k_2_3_r_substances=_extract_substances_from_product(prod),
                     g_k_8_action_taken=(ip_action_codes[0] if ip_action_codes else action_from_ae),  # type: ignore[arg-type]
+                    g_k_9_i_drug_reaction_matrix=[
+                        build_suspect_assessment(
+                            reactions[0].id if reactions else None,
+                            result=reactions[0].investigator_causality_who_umc if reactions else None,
+                            who_umc=reactions[0].investigator_causality_who_umc if reactions else None,
+                            binary=reactions[0].investigator_causality_binary if reactions else None,
+                        )
+                    ],
                 )
             )
 

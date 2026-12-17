@@ -82,6 +82,8 @@ ROUTE_E2B_CODE_MAP = {
     "흡입": "055",
 }
 
+from app.services.causality_assessment import build_suspect_assessment, detect_assessment_method  # noqa: E402
+
 CAUSALITY_KR_MAP: dict[str, tuple[str, str]] = {
     "확실함": ("Certain", "Related"),
     "상당히 확실함": ("Probable / Likely", "Related"),
@@ -450,6 +452,7 @@ def _parse_drug_row_by_headers(
     inv_who_umc: Optional[str],
     inv_binary: Optional[str],
     drug_index: int,
+    assessment_method: Optional[str] = None,
 ) -> Optional[DrugItem]:
     col_prod = _find_col(headers, ["제품명", "의약품명", "약물명", "상품명"])
     col_sub = _find_col(headers, ["성분명"], exclude=["제품명", "의약품명"])
@@ -522,12 +525,13 @@ def _parse_drug_row_by_headers(
     matrix: list[DrugReactionAssessment] = []
     if char_code == "1":
         matrix.append(
-            DrugReactionAssessment(
-                reaction_id="ae-1",
+            build_suspect_assessment(
+                "ae-1",
+                result=inv_who_umc,
+                who_umc=inv_who_umc,
+                binary=inv_binary,
+                method=assessment_method,
                 rechallenge_result=rechallenge_raw,
-                reporter_causality=inv_who_umc,
-                company_causality_who_umc=inv_who_umc,
-                company_causality_binary=(inv_binary if inv_binary in ("Related", "Not Related") else None),
             )
         )
 
@@ -947,6 +951,7 @@ def parse_cdms_9block_saer(
                     inv_who_umc=inv_who_umc,
                     inv_binary=inv_binary,
                     drug_index=len(drugs) + 1,
+                    assessment_method=detect_assessment_method(full_text),
                 )
                 if item is not None:
                     drugs.append(item)

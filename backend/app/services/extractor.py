@@ -33,6 +33,7 @@ from app.schemas.case import (
     SourceDocumentMeta,
 )
 from app.schemas.e2b_r3 import DrugItem, E2BR3Data, MedDRACandidate
+from app.services.causality_assessment import build_suspect_assessment, detect_assessment_method
 from app.services.cdms_parser import (
     clean_substance_name,
     compute_target_date_plus_days,
@@ -538,13 +539,14 @@ def _parse_general_sae_pdf_local(
                 dose_val, dose_unit = dm.group(1), dm.group(2)
         ind = _clean_opt(r.get("indication"))
         matrix = []
-        if char_code == "1" and reactions:
+        if char_code == "1":
             matrix.append(
-                DrugReactionAssessment(
-                    reaction_id=reactions[0].id,
-                    reporter_causality=inv_who,
-                    company_causality_who_umc=inv_who,
-                    company_causality_binary=inv_bin,  # type: ignore[arg-type]
+                build_suspect_assessment(
+                    reactions[0].id if reactions else None,
+                    result=inv_who,
+                    who_umc=inv_who,
+                    binary=inv_bin,
+                    method=detect_assessment_method(full_text),
                 )
             )
         drugs.append(

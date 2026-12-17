@@ -40,9 +40,79 @@ def _empty_case():
     return CaseRecord(case_id="t1", source_document=SourceDocumentMeta(filename="x.pdf", source_format="pdf"))
 
 
-def test_readiness_lists_missing_steps():
+def _rich_case():
+    from app.schemas.assessment import PubMedArticle
+    from app.schemas.case import ExtractedPage
+    from app.schemas.e2b_r3 import DrugItem, DrugReactionAssessment, ReactionItem
+
+    case = CaseRecord(
+        case_id="t2",
+        source_document=SourceDocumentMeta(
+            filename="x.pdf", source_format="pdf",
+            raw_pages=[ExtractedPage(page_number=1, text="ORIGINAL-REPORT-MARKER fever began after dose")],
+        ),
+    )
+    case.e2b.reactions = [ReactionItem(id="ae-1", e_i_1_1a_verbatim_term="Fever", term_en="Fever",
+                                       clinical_course_timeline=["STEP2-TIMELINE-EDIT"])]
+    case.e2b.drugs = [
+        DrugItem(id="drug-1", g_k_1_characterization="1", g_k_2_2_medicinal_product_name="SuspectX",
+                 g_k_9_i_drug_reaction_matrix=[DrugReactionAssessment(
+                     reaction_id="ae-1", source_of_assessment="EDITED-SOURCE",
+                     method_of_assessment="Naranjo", result_of_assessment="Possible")]),
+        DrugItem(id="drug-2", g_k_1_characterization="2", g_k_2_2_medicinal_product_name="ConcomY"),
+    ]
+    ma = case.medical_assessment
+    ma.pubmed.articles = [PubMedArticle(pmid="1", title="STEP4-ARTICLE-TITLE", selected_for_mrr=True)]
+    ma.pubmed.queries_used = ["STEP4-QUERY"]
+    ma.literature_survey_text = "STEP53-SURVEY-TEXT"
+    ma.literature_summary_bullets = ["STEP53-BULLET"]
+    ma.relatedness.rationale = "STEP5-RELATEDNESS-RATIONALE"
+    ma.expectedness.rationale = "STEP5-EXPECTEDNESS-RATIONALE"
+    ma.seriousness.rationale = "STEP5-SERIOUSNESS-RATIONALE"
+    return case
+
+
+def test_readiness_requires_only_step2_data():
+    assert readiness(_empty_case())  # 이상사례·약물 없음 → 차단
     miss = readiness(_empty_case())
-    assert any("중대성" in m for m in miss) and any("문헌" in m for m in miss)
+    assert not any("문헌" in m or "중대성" in m or "인과성" in m or "예상성" in m for m in miss)
+    # 4·5단계 미완료여도 2단계 데이터만 있으면 통과
+    case = _rich_case()
+    case.medical_assessment.pubmed.articles = []
+    case.medical_assessment.pubmed.searched_at = None
+    assert readiness(case) == []
+
+
+def test_build_input_uses_step2_and_source_only():
+    case = _rich_case()
+    for lang, head, src_head in (("ko", "[2단계 로컬 파싱 결과]", "[원본 SAE 보고서]"),
+                                 ("en", "[STEP 2 LOCAL PARSED DATA]", "[ORIGINAL SAE REPORT]")):
+        text = build_input(case, lang)
+        assert head in text and src_head in text
+        assert "STEP2-TIMELINE-EDIT" in text and "EDITED-SOURCE" in text
+        assert "Naranjo" in text and "Possible" in text
+        assert "ORIGINAL-REPORT-MARKER" in text
+        assert "ConcomY" in text
+        for banned in ("STEP4-ARTICLE-TITLE", "STEP4-QUERY", "STEP53-SURVEY-TEXT", "STEP53-BULLET",
+                       "STEP5-RELATEDNESS-RATIONALE", "STEP5-EXPECTEDNESS-RATIONALE", "STEP5-SERIOUSNESS-RATIONALE",
+                       "[선택 문헌]", "[사용자 확정 평가]", "SELECTED LITERATURE"):
+            assert banned not in text
+
+
+def test_build_input_prefers_markdown_text_and_budgets_source():
+    case = _rich_case()
+    case.source_document.markdown_text = "MD-MARKER " + "가" * 20000
+    text = build_input(case)
+    assert "MD-MARKER" in text and "ORIGINAL-REPORT-MARKER" not in text
+    assert len(text) <= ln.MAX_INPUT_CHARS + 200
+
+
+def test_system_prompts_restrict_inputs():
+    for p in (ln.SYSTEM_PROMPT_KO, ln.SYSTEM_PROMPT_EN):
+        assert "[사용자 확정 평가]" not in p and "[선택 문헌]" not in p
+        assert "USER-CONFIRMED" not in p and "SELECTED LITERATURE" not in p
+    assert "[2단계 로컬 파싱 결과]" in ln.SYSTEM_PROMPT_KO and "[원본 SAE 보고서]" in ln.SYSTEM_PROMPT_KO
+    assert "[STEP 2 LOCAL PARSED DATA]" in ln.SYSTEM_PROMPT_EN and "[ORIGINAL SAE REPORT]" in ln.SYSTEM_PROMPT_EN
 
 
 def test_build_input_respects_budget():

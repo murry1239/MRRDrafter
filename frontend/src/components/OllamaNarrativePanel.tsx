@@ -26,23 +26,11 @@ interface OllamaNarrativePanelProps {
 const textareaCls =
   'w-full rounded-xl border border-slate-300 bg-white p-3.5 text-[15.5px] leading-[1.7] text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
 
+/** Narrative 초안 사전 조건: 2단계 로컬 파싱 결과(이상사례·약물)만 필요(4·5단계 평가/문헌은 입력에서 제외). */
 function computeClientMissing(c: CaseRecord): string[] {
-  const ma = c.medical_assessment;
   const missing: string[] = [];
   if (!c.e2b.reactions.length || !c.e2b.drugs.length) {
-    missing.push('1단계 파싱 결과(이상사례·약물)가 없습니다');
-  }
-  if (ma.seriousness.is_serious === null || ma.seriousness.is_serious === undefined) {
-    missing.push('중대성 평가가 완료되지 않았습니다');
-  }
-  if (!(ma.relatedness.who_umc_category || ma.relatedness.binary_category)) {
-    missing.push('인과성 평가가 완료되지 않았습니다');
-  }
-  if (!ma.expectedness.category) {
-    missing.push('예상성 평가가 완료되지 않았습니다');
-  }
-  if (!(ma.pubmed.searched_at || ma.pubmed.articles.length > 0)) {
-    missing.push('문헌 검색이 실행되지 않았습니다');
+    missing.push('2단계 파싱 결과(이상사례·약물)가 없습니다');
   }
   return missing;
 }
@@ -344,6 +332,12 @@ export const OllamaNarrativePanel: React.FC<OllamaNarrativePanelProps> = ({
           <RefreshCw className="h-3.5 w-3.5" />
           상태 확인
         </button>
+      </div>
+
+      {/* Input-source notice (local AI only) */}
+      <div className="rounded-lg border border-indigo-200 bg-white px-3.5 py-2.5 text-[14px] leading-relaxed text-indigo-950">
+        로컬 AI(Ollama, 127.0.0.1)는 <strong>2단계 로컬 파싱 결과 + 업로드한 원본 SAE 보고서</strong>만 근거로 Narrative를
+        작성합니다. 외부로 전송되지 않으며, 4단계 문헌 검색 결과와 5단계 외부 AI 문헌조사·평가 내용은 입력에 포함되지 않습니다.
       </div>
 
       {/* Missing readiness prerequisites banner */}

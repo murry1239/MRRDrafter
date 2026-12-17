@@ -638,10 +638,24 @@ def build_e2b_r3_xml(case: CaseRecord) -> bytes:
             rx0 = e2b.reactions[0]
             rx_uuid = reaction_id_map.get(rx0.id)
             if rx_uuid:
-                assessments = [
-                    ("Investigator", "WHO-UMC", rx0.investigator_causality_who_umc),
-                    ("Sponsor", "WHO-UMC", case.medical_assessment.section_b_review.who_umc_category or case.medical_assessment.relatedness.who_umc_category),
-                    ("Sponsor", "ClinicalTrialBinary", case.medical_assessment.section_b_review.binary_category or case.medical_assessment.relatedness.binary_category),
+                sponsor_who = case.medical_assessment.section_b_review.who_umc_category or case.medical_assessment.relatedness.who_umc_category
+                sponsor_bin = case.medical_assessment.section_b_review.binary_category or case.medical_assessment.relatedness.binary_category
+                # (G.k.9.i.2.r.1 평가자, r.2 평가방법, r.3 평가결과) — 사용자가 2단계에서 편집한 매트릭스를 우선 반영
+                assessments: list[tuple[str, str, Optional[str]]] = []
+                for m in drug.g_k_9_i_drug_reaction_matrix:
+                    res = (m.result_of_assessment or m.reporter_causality or rx0.investigator_causality_who_umc or "").strip()
+                    if not res:
+                        continue
+                    assessments.append((
+                        (m.source_of_assessment or "").strip() or "연구자(Investigator)",
+                        (m.method_of_assessment or "").strip() or "WHO-UMC",
+                        res,
+                    ))
+                if not assessments and rx0.investigator_causality_who_umc:
+                    assessments.append(("연구자(Investigator)", "WHO-UMC", rx0.investigator_causality_who_umc))
+                assessments += [
+                    ("Sponsor", "WHO-UMC", sponsor_who),
+                    ("Sponsor", "ClinicalTrialBinary", sponsor_bin),
                 ]
                 for source_label, method_name, result_val in assessments:
                     if not result_val:

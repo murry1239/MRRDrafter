@@ -237,6 +237,12 @@ export interface DrugIndication {
 
 export interface DrugReactionAssessment {
   reaction_id: string;
+  /** G.k.9.i.2.r.1 평가자 (기본 '연구자(Investigator)') */
+  source_of_assessment?: string | null;
+  /** G.k.9.i.2.r.2 평가방법 */
+  method_of_assessment?: string | null;
+  /** G.k.9.i.2.r.3 평가결과 */
+  result_of_assessment?: string | null;
   time_to_onset_text: string | null;
   dechallenge_result: string | null;
   rechallenge_result: string | null;

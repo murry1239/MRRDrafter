@@ -92,3 +92,26 @@ def test_summarize_route_blocks_pii_in_step4_terms(tmp_path, monkeypatch):
     assert r.status_code == 200
     evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
     assert "error" in evs[-1] and not llm.calls
+
+
+def test_summarize_route_sends_step4_step5_only_and_blocks_expectedness_pii(tmp_path, monkeypatch):
+    llm = FakeLLM()
+    repo, c = _setup(tmp_path, monkeypatch, llm)
+    c.medical_assessment.expectedness.rationale = "2025-02-01 개정 기준 예측됨"
+    repo.save(c)
+    r = TestClient(app).post(f"/api/cases/{c.case_id}/literature-survey/summarize")
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert evs[-1]["finished"] and len(llm.calls) == 1
+    sent = json.loads(llm.calls[0])
+    assert set(sent) <= {"drug_substances", "adverse_events", "causality", "expectedness", "literature"}
+    assert sent["expectedness"]["category"] == "Expected"
+    assert "2025-02-01" not in llm.calls[0] and "2024-03-05" not in llm.calls[0]
+    assert "SAE-ORIGINAL-TEXT-MARKER" not in llm.calls[0] and "홍길동" not in llm.calls[0]
+
+    llm2 = FakeLLM()
+    repo2, c2 = _setup(tmp_path / "b", monkeypatch, llm2)
+    c2.medical_assessment.expectedness.rationale = "대상자 S03-006 에서 예측됨"
+    repo2.save(c2)
+    r2 = TestClient(app).post(f"/api/cases/{c2.case_id}/literature-survey/summarize")
+    evs2 = [json.loads(x) for x in r2.text.splitlines() if x.strip()]
+    assert "error" in evs2[-1] and not llm2.calls

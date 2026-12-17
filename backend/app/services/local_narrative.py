@@ -1,10 +1,11 @@
 """로컬 AI(Ollama, 기본 qwen3:4b)로 국문·영문 Case Narrative 초안을 스트리밍 작성한다.
 
 원칙
-- 파이프라인의 마지막 단계(1단계 파싱 확정 → 중대성·인과성·예상성 평가 → 문헌검색·선택)가 끝난 뒤에만 호출한다.
+- 입력은 오직 ① 2단계 로컬 파싱 결과(case.e2b, 사용자 편집 포함)와 ② 업로드한 원본 SAE 보고서 본문(case.source_document)뿐이다.
+  4단계 문헌 검색·5단계 평가·5-3 외부 AI 문헌조사 결과는 입력에 포함하지 않는다.
 - 주소는 127.0.0.1/localhost 만 허용한다(외부 전송 금지). ':cloud' 태그 모델은 차단한다.
 - 입력에 없는 날짜·수치·약물·병력을 만들지 못하게 프롬프트로 제한하고, 결과를 코드로 한 번 더 검사해 경고한다.
-- 사용자가 확정한 중대성·인과성·예상성 결론은 입력으로만 전달하고 AI가 바꾸지 못한다(초안은 별도 필드에 저장).
+- 초안은 별도 필드에 저장되며 사용자가 확정한 평가 결론을 바꾸지 않는다.
 """
 
 from __future__ import annotations
@@ -26,25 +27,27 @@ NUM_CTX = 4096
 NUM_PREDICT = {"ko": 700, "en": 500}  # CPU(약 3토큰/초)에서 응답 시간이 무한정 길어지지 않게 상한
 _REASONING_START = re.compile(r"^\s*(okay|ok[,.]|let'?s|let me|first[,.]|hmm|alright|the user|i need to|so[,.]|<think>)", re.I)
 
-SYSTEM_PROMPT_KO = """당신은 제약회사 약물감시(PV) 의학 검토 보조자입니다. 아래 [입력 자료]만 근거로 Medical Review Report에 들어갈 '국문 Case Narrative' 초안을 작성하세요.
+SYSTEM_PROMPT_KO = """당신은 제약회사 약물감시(PV) 의학 검토 보조자입니다. 아래 [2단계 로컬 파싱 결과]와 [원본 SAE 보고서]만 근거로 Medical Review Report에 들어갈 '국문 Case Narrative' 초안을 작성하세요.
 
 [반드시 지킬 규칙]
-1. 입력 자료에 없는 날짜, 수치, 용량, 약물명, 병력, 검사값, 병원명을 절대 만들지 마세요. 모르면 '확인되지 않음'이라고 쓰세요.
+1. 두 입력(2단계 로컬 파싱 결과, 원본 SAE 보고서)에 없는 날짜, 수치, 용량, 약물명, 병력, 검사값, 병원명을 절대 만들지 마세요. 모르면 '확인되지 않음'이라고 쓰세요.
 2. 날짜와 숫자는 입력에 적힌 그대로 옮기세요. 계산하거나 바꾸지 마세요.
-3. [사용자 확정 평가]의 중대성·인과성·예상성 결론을 그대로 서술하세요. 결론을 바꾸거나 새로 판단하지 마세요.
-4. 문헌은 [선택 문헌]에 있는 것만, 제목·저널·연도를 그대로 언급하고, 입력에 적힌 요약 범위 안에서만 근거로 쓰세요.
-5. 구성: ① 시간순 경과 ② 검사·처치 ③ 회복 경과 ④ 사용자 평가 및 선택 문헌 근거. 간결한 문어체 4~6문단.
-6. 서술문 본문만 출력하세요. 머리말·설명·마크다운 표는 쓰지 마세요."""
+3. 2단계 파싱 결과에 적힌 의심약물 인과관계 평가(평가자·평가방법·평가결과)를 그대로 서술하세요. 새로 판단하거나 바꾸지 마세요.
+4. 외부 문헌, 문헌조사, 추측성 주장은 절대 언급하지 마세요. 두 입력에 없는 내용은 쓰지 않습니다.
+5. 두 입력이 서로 다르면 2단계 로컬 파싱 결과(사용자 편집 반영)를 우선합니다.
+6. 구성: ① 시간순 경과 ② 검사·처치 ③ 회복 경과 ④ 의심약물 인과관계 평가. 간결한 문어체 4~6문단.
+7. 서술문 본문만 출력하세요. 머리말·설명·마크다운 표는 쓰지 마세요."""
 
-SYSTEM_PROMPT_EN = """You are a pharmacovigilance medical writing assistant. Using ONLY the [INPUT] below, draft the English Case Narrative for a Medical Review Report.
+SYSTEM_PROMPT_EN = """You are a pharmacovigilance medical writing assistant. Using ONLY the [STEP 2 LOCAL PARSED DATA] and the [ORIGINAL SAE REPORT] below, draft the English Case Narrative for a Medical Review Report.
 
 RULES (must follow):
-1. Never invent any date, number, dose, drug, medical history, lab value or site name that is not in the input. If unknown write "not available".
+1. Never invent any date, number, dose, drug, medical history, lab value or site name that is not in these two inputs. If unknown write "not available".
 2. Copy dates and numbers exactly as given. Do not calculate or change them.
-3. State the seriousness, causality and expectedness conclusions in [USER-CONFIRMED ASSESSMENT] exactly as given. Do not change or re-judge them.
-4. Mention only the literature listed in [SELECTED LITERATURE] (title, journal, year as given) and only within the summary provided.
-5. Structure: (1) chronological course (2) tests and treatment (3) recovery course (4) user assessment and literature basis. 4-6 concise paragraphs.
-6. Output the narrative text only. No headings, preface, or markdown tables."""
+3. State the suspect-drug causality assessment (source, method, result) exactly as given in the STEP 2 data. Do not change or re-judge it.
+4. NEVER mention external literature, literature surveys, or speculative claims that are not present in those two inputs.
+5. If the two inputs differ, the STEP 2 LOCAL PARSED DATA (including user edits) takes precedence.
+6. Structure: (1) chronological course (2) tests and treatment (3) recovery course (4) suspect-drug causality assessment. 4-6 concise paragraphs.
+7. Output the narrative text only. No headings, preface, or markdown tables."""
 
 
 class LocalAIError(RuntimeError):
@@ -69,19 +72,10 @@ def check_settings(cfg: Settings) -> tuple[str, str]:
 # 사전 조건
 # ---------------------------------------------------------------------------
 def readiness(case: CaseRecord) -> list[str]:
-    """마지막 단계 진입 조건. 비어 있으면 준비 완료."""
-    ma = case.medical_assessment
+    """진입 조건: 2단계 로컬 파싱 결과(이상사례·약물)만 필요. 비어 있으면 준비 완료."""
     missing: list[str] = []
     if not case.e2b.reactions or not case.e2b.drugs:
-        missing.append("1단계 파싱 결과(이상사례·약물)가 없습니다")
-    if ma.seriousness.is_serious is None:
-        missing.append("중대성 평가가 완료되지 않았습니다")
-    if not (ma.relatedness.who_umc_category or ma.relatedness.binary_category):
-        missing.append("인과성 평가가 완료되지 않았습니다")
-    if not ma.expectedness.category:
-        missing.append("예상성 평가가 완료되지 않았습니다")
-    if not (ma.pubmed.searched_at or ma.pubmed.articles):
-        missing.append("문헌 검색이 실행되지 않았습니다")
+        missing.append("2단계 파싱 결과(이상사례·약물)가 없습니다")
     return missing
 
 
@@ -94,10 +88,25 @@ def _d(v: str | None) -> str:
     return f"{v[:4]}-{v[4:6]}-{v[6:8]}" if len(v) == 8 and v.isdigit() else v
 
 
+def _source_text(case: CaseRecord) -> str:
+    """업로드한 원본 SAE 보고서 본문(markdown_text 우선, 없으면 raw_pages 합본)."""
+    sd = case.source_document
+    txt = (sd.markdown_text or "").strip()
+    if not txt:
+        txt = "\n".join((p.text or "").strip() for p in sd.raw_pages if (p.text or "").strip())
+    return re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", txt)).strip()
+
+
+MIN_SOURCE_CHARS = 600  # 원본 SAE 보고서 발췌에 최소한 보장하는 글자 수
+
+
 def build_input(case: CaseRecord, lang: str = "ko") -> str:
-    """우선순위 높은 섹션부터 담고, 길이 제한을 넘으면 낮은 순위(문헌→병용약→검사)부터 줄인다."""
+    """[2단계 로컬 파싱 결과] + [원본 SAE 보고서] 만으로 구성한다.
+
+    길이 제한을 넘으면 우선순위가 낮은 섹션(병용약→검사)부터 줄이고, 원본 보고서 발췌는 남는 예산만큼 담는다.
+    4단계 문헌·5단계 평가·5-3 문헌조사는 절대 포함하지 않는다.
+    """
     e = case.e2b
-    ma = case.medical_assessment
     pt = e.patient
     sex = {"1": "남성", "2": "여성"}.get(pt.d_5_sex or "", "성별 미상")
     age = f"{int(pt.d_2_2a_age_value)}세" if pt.d_2_2a_age_value is not None else "연령 미상"
@@ -114,6 +123,11 @@ def build_input(case: CaseRecord, lang: str = "ko") -> str:
         ae_lines.append(
             f"- {r.term_en or r.term_ko or r.e_i_1_1a_verbatim_term}: 발현 {_d(r.e_i_4_start_date)}, 종료 {_d(r.e_i_5_end_date)}, "
             f"결과코드 {r.e_i_7_outcome or '미상'}, 정도 {r.severity_grade or '미기재'}, 중대성기준 {ser}")
+        for t in (r.clinical_course_timeline or [])[:8]:
+            if t and t.strip():
+                ae_lines.append(f"  · 경과: {t.strip()[:200]}")
+        if r.investigator_opinion and r.investigator_opinion.strip():
+            ae_lines.append(f"  · 연구자 의견: {r.investigator_opinion.strip()[:300]}")
     drug_lines = []
     for d in [x for x in e.drugs if x.g_k_1_characterization in ("1", "3")]:
         dos = d.g_k_4_r_dosage[0] if d.g_k_4_r_dosage else None
@@ -121,52 +135,48 @@ def build_input(case: CaseRecord, lang: str = "ko") -> str:
             f"- 의심약물 {d.g_k_2_2_medicinal_product_name}" + (
                 f": {dos.dosage_text or ''} {dos.route or ''}, 투여 {_d(dos.start_date)}~{_d(dos.end_date)}" if dos else "")
             + f", 조치 코드 {d.g_k_8_action_taken or '미상'}")
+        for m in (d.g_k_9_i_drug_reaction_matrix if d.g_k_1_characterization == "1" else []):
+            res = (m.result_of_assessment or m.reporter_causality or "").strip()
+            if res or m.method_of_assessment:
+                drug_lines.append(
+                    f"  · 인과관계 평가: 평가자(G.k.9.i.2.r.1) {(m.source_of_assessment or '미기재').strip()}, "
+                    f"평가방법(r.2) {(m.method_of_assessment or '미기재').strip()}, 평가결과(r.3) {res or '미기재'}")
     concom = [x.g_k_2_2_medicinal_product_name for x in e.drugs if x.g_k_1_characterization == "2" and x.g_k_2_2_medicinal_product_name]
     labs = [f"- {_d(t.f_r_1_test_date)} {t.f_r_2_1_test_name}: {t.f_r_3_2_result_value or t.f_r_3_4_unstructured_result or ''} {t.f_r_3_3_result_unit or ''}".rstrip()
             for t in e.tests_and_procedures]
+    source = _source_text(case)
 
-    rel = ma.relatedness.who_umc_category or ma.relatedness.binary_category
-    assess = [
-        f"- 중대성: {'중대' if ma.seriousness.is_serious else '비중대'}" + (f" ({', '.join(ma.seriousness.criteria)})" if ma.seriousness.criteria else ""),
-        f"- 인과성: {rel}", f"- 예상성: {ma.expectedness.category}",
-    ]
-    for label, txt in (("중대성 근거", ma.seriousness.rationale), ("인과성 근거", ma.relatedness.rationale), ("예상성 근거", ma.expectedness.rationale)):
-        if txt and txt.strip():
-            assess.append(f"- {label}: {txt.strip()[:300]}")
-    lit = []
-    for a in [x for x in ma.pubmed.articles if x.selected_for_mrr]:
-        summ = (a.abstract_ko or a.abstract or "").strip().replace("\n", " ")[:260]
-        lit.append(f"- #{a.number} {a.title_ko or a.title} ({a.journal}, {a.pub_year}): {summ}")
-
-    def assemble(n_lit: int, n_con: int, n_lab: int) -> str:
-        parts = ["\n".join(basic), "[이상사례]\n" + "\n".join(ae_lines), "[의심약물]\n" + "\n".join(drug_lines),
-                 "[사용자 확정 평가]\n" + "\n".join(assess)]
+    def assemble(n_con: int, n_lab: int, n_src: int) -> str:
+        parts = ["[2단계 로컬 파싱 결과]\n" + "\n".join(basic), "[이상사례]\n" + "\n".join(ae_lines),
+                 "[의심약물]\n" + "\n".join(drug_lines)]
         if labs[:n_lab]:
             parts.append("[검사]\n" + "\n".join(labs[:n_lab]))
         if concom[:n_con]:
             parts.append("[병용약물] " + ", ".join(concom[:n_con]))
-        if lit[:n_lit]:
-            parts.append("[선택 문헌]\n" + "\n".join(lit[:n_lit]))
+        if n_src > 0 and source:
+            parts.append("[원본 SAE 보고서]\n" + source[:n_src])
         return "\n\n".join(parts)
 
-    n_lit, n_con, n_lab = len(lit), min(len(concom), 15), min(len(labs), 20)
-    text = assemble(n_lit, n_con, n_lab)
-    while len(text) > MAX_INPUT_CHARS and (n_lit or n_con or n_lab):
-        if n_lit > 1:
-            n_lit -= 1
-        elif n_con > 0:
+    n_con, n_lab = min(len(concom), 15), min(len(labs), 20)
+    text = assemble(n_con, n_lab, 0)
+    # 구조화 데이터가 예산을 넘으면 병용약→검사 순으로 줄인다
+    while len(text) > MAX_INPUT_CHARS - MIN_SOURCE_CHARS and (n_con or n_lab > 5):
+        if n_con > 0:
             n_con = max(0, n_con - 5)
-        elif n_lab > 5:
-            n_lab -= 3
-        elif n_lit > 0:
-            n_lit -= 1
         else:
-            n_lab = 0
-        text = assemble(n_lit, n_con, n_lab)
+            n_lab -= 3
+        text = assemble(n_con, n_lab, 0)
+    if source:
+        header_len = len("\n\n[원본 SAE 보고서]\n")
+        budget = max(0, MAX_INPUT_CHARS - len(text) - header_len)
+        if budget < MIN_SOURCE_CHARS:
+            budget = MIN_SOURCE_CHARS
+        text = assemble(n_con, n_lab, budget)
     if lang == "en":
-        text = (text.replace("[대상자]", "[SUBJECT]").replace("[이상사례]", "[ADVERSE EVENTS]").replace("[의심약물]", "[SUSPECT DRUGS]")
-                .replace("[사용자 확정 평가]", "[USER-CONFIRMED ASSESSMENT]").replace("[검사]", "[TESTS]")
-                .replace("[병용약물]", "[CONCOMITANT]").replace("[선택 문헌]", "[SELECTED LITERATURE]"))
+        text = (text.replace("[2단계 로컬 파싱 결과]", "[STEP 2 LOCAL PARSED DATA]").replace("[대상자]", "[SUBJECT]")
+                .replace("[이상사례]", "[ADVERSE EVENTS]").replace("[의심약물]", "[SUSPECT DRUGS]")
+                .replace("[검사]", "[TESTS]").replace("[병용약물]", "[CONCOMITANT]")
+                .replace("[원본 SAE 보고서]", "[ORIGINAL SAE REPORT]"))
     return text
 
 

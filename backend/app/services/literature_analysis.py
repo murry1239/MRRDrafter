@@ -1,9 +1,10 @@
 """[문헌조사] 분석 — [문헌검색기4MRR]와 같은 외부 AI 엔진(사용자가 설정한 LLM)으로 수행.
 
-외부로 나가는 데이터는 '화이트리스트 필터'를 통과한 아래 필드뿐이다(Zero-PII):
+외부로 나가는 데이터는 4단계(문헌검색기4MRR) + 5단계(인과성·예측성 평가) 입력 중 '화이트리스트 필터'를 통과한 아래 필드뿐이다(Zero-PII):
   - drug_substances : 4단계 [문헌검색기4MRR]에서 실제 검색에 사용한 의심약물명 (미검색 시 추출 의심약물 성분명 G.k.2.3.r fallback)
   - adverse_events  : 4단계 [문헌검색기4MRR]에서 실제 검색에 사용한 이상사례명 (미검색 시 추출 이상사례명 E.i.1.1a fallback)
-  - causality       : 사용자가 작성한 1. 인과성 평가의 등급 + 의학적 사유(날짜 마스킹, 식별값 검사)
+  - causality       : 5단계 1. 인과성 평가의 등급 + 의학적 사유(날짜 마스킹, 식별값 검사)
+  - expectedness    : 5단계 2. 예측성 평가의 판정 + 참조유형 + 사유(날짜 마스킹, 식별값 검사; 허가사항 갱신일 등 원시 날짜는 미전송)
   - literature      : 번호·제목·저널·연도·본문 텍스트(공개 문헌 전문 발췌 또는 초록)
 피험자번호·이니셜·생년월일·기관명·연구자·의뢰자 관리번호·Case Narrative 원문 등은 프롬프트 구성 코드가 접근조차 하지 않으며,
 케이스의 식별값이 (사유/검색어/문헌 텍스트에) 섞여 있으면 차단 또는 제외한다.
@@ -29,20 +30,21 @@ NO_MECHANISM = "해당 문헌에 기전 미기재"
 LABELS = ["약물-이상사례 관련성 요약", "발생률/빈도", "병태생리/기전", "인과관계 평가 근거 연결"]
 
 # 외부 AI 요청 본문에 허용되는 필드(이 외의 키가 있으면 전송 차단)
-ALLOWED_TOP_FIELDS = frozenset({"drug_substances", "adverse_events", "causality", "literature"})
+ALLOWED_TOP_FIELDS = frozenset({"drug_substances", "adverse_events", "causality", "expectedness", "literature"})
 ALLOWED_CAUSALITY_FIELDS = frozenset({"grade", "rationale"})
+ALLOWED_EXPECTEDNESS_FIELDS = frozenset({"category", "reference_type", "rationale"})
 ALLOWED_LITERATURE_FIELDS = frozenset({"number", "title", "journal", "year", "source", "text"})
 
 _DATE = _PATTERNS["날짜"]
 _BLOCK_PATTERNS = {k: v for k, v in _PATTERNS.items() if k != "날짜"}
 
-SYSTEM_PROMPT = f"""You are a pharmacovigilance literature reviewer. Analyse ONLY the single paper given in "literature" strictly focusing on the relationship between the target suspect drug(s) in "drug_substances" and the target adverse event(s) in "adverse_events", and relate it to the user's causality assessment.
+SYSTEM_PROMPT = f"""You are a pharmacovigilance literature reviewer. The input consists strictly of (a) Step 4 searched suspect drug name(s) "drug_substances" and adverse event term(s) "adverse_events", (b) the selected public paper in "literature", and (c) the reviewer's Step 5 assessments: "causality" (grade, rationale) and "expectedness" (category, reference_type, rationale). Analyse ONLY the single paper given in "literature" strictly focusing on the relationship between the target suspect drug(s) and the target adverse event(s), and relate it to the reviewer's causality (and, when given, expectedness) assessment. Write the survey strictly from these inputs.
 
 STRICT RULES
 1. Use only what is written in literature.text. Never invent or estimate incidence, frequency, risk ratios, sample sizes or mechanisms. Copy numbers exactly as written.
 2. incidence.text: quote/summarise the figures stated in the paper (%, incidence rate, risk ratio, etc.) relevant to the target drug(s) in "drug_substances" and adverse event(s) in "adverse_events". incidence.location is "초록" if the figure is in the abstract part ([ABSTRACT]) or "본문" if in the body part. If the paper gives no figure, set incidence.text to "{NO_INCIDENCE}" and location to "미기재".
 3. mechanism: summarise the pathophysiology/mechanism described in the paper for the target drug(s) and adverse event(s); if none, write "{NO_MECHANISM}".
-4. Do not change or re-judge the user's causality grade. In causality_link explain how this paper supports / is insufficient for / conflicts with the user's medical rationale, and state "stance" as one of support, insufficient, conflict.
+4. Do not change or re-judge the reviewer's causality grade or expectedness judgment. In causality_link explain how this paper supports / is insufficient for / conflicts with the reviewer's medical rationale (and expectedness rationale if given), and state "stance" as one of support, insufficient, conflict.
 5. Base and anchor all fields (relatedness, incidence, mechanism, causality_link) explicitly on the suspect drug name(s) in "drug_substances" and adverse event term(s) in "adverse_events" provided in the input JSON. Answer in Korean (keep the provided drug names, adverse event terms, MedDRA terms and numbers as written). Be concise: 1-3 sentences per field.
 6. Return ONLY a JSON object:
 {{"relatedness": str, "incidence": {{"text": str, "location": "초록"|"본문"|"미기재"}}, "mechanism": str, "causality_link": str, "stance": "support"|"insufficient"|"conflict"}}"""
@@ -171,6 +173,8 @@ def assert_payload_whitelisted(payload: dict) -> None:
         raise PayloadPolicyError(f"허용되지 않은 필드가 외부 AI 요청에 포함되었습니다: {sorted(set(payload) - ALLOWED_TOP_FIELDS)}")
     if set(payload.get("causality", {})) - ALLOWED_CAUSALITY_FIELDS:
         raise PayloadPolicyError("인과성 필드에 허용되지 않은 키가 있습니다.")
+    if set(payload.get("expectedness", {})) - ALLOWED_EXPECTEDNESS_FIELDS:
+        raise PayloadPolicyError("예측성 필드에 허용되지 않은 키가 있습니다.")
     if set(payload.get("literature", {})) - ALLOWED_LITERATURE_FIELDS:
         raise PayloadPolicyError("문헌 필드에 허용되지 않은 키가 있습니다.")
 
@@ -188,6 +192,12 @@ def build_payload(
     notes: list[str] = []
     rationale, n1 = sanitize_user_text(ma.relatedness.rationale, case, "인과성 평가 사유")
     notes += n1
+    expectedness: Optional[dict[str, str]] = None
+    exp = ma.expectedness
+    if exp.category:
+        exp_rationale, n_x = sanitize_user_text(exp.rationale, case, "예측성 평가 사유")
+        notes += [n for n in n_x if n not in notes]
+        expectedness = {"category": str(exp.category), "reference_type": str(exp.reference_type), "rationale": exp_rationale}
     substances: list[str] = []
     for x in resolve_drug_terms(case, drug_terms):
         cleaned, n_d = sanitize_user_text(x, case, "의심약물명")
@@ -225,6 +235,8 @@ def build_payload(
         "literature": {"number": art.number, "title": art.title, "journal": art.journal, "year": art.pub_year,
                        "source": basis, "text": text},
     }
+    if expectedness is not None:
+        payload["expectedness"] = expectedness
     assert_payload_whitelisted(payload)
     return payload, basis, notes
 
@@ -288,7 +300,7 @@ async def analyze_article(
 ) -> list[str]:
     payload, basis, notes = build_payload(case, art, ref_dir, drug_terms=drug_terms, ae_terms=ae_terms)
     body = json.dumps(payload, ensure_ascii=False)
-    log_egress(f"{llm.provider_name}/{llm.model_name}", TASK, items=1, chars=len(body), note="화이트리스트 필드만(4단계 검색 약물명·AE명 우선/추출값 fallback·인과성·공개 문헌)")
+    log_egress(f"{llm.provider_name}/{llm.model_name}", TASK, items=1, chars=len(body), note="화이트리스트 필드만(4단계 검색 약물명·AE명·공개 문헌 + 5단계 인과성·예측성)")
     raw = await llm.generate_json(SYSTEM_PROMPT, body, task_name=TASK)
     if not isinstance(raw, dict) or not raw:
         raise RuntimeError("외부 AI가 빈 응답을 반환했습니다.")

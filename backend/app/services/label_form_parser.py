@@ -444,12 +444,14 @@ def _read_narrative(page_tables: list[list[list[list[str]]]], ncfg: dict[str, li
 # ---------------------------------------------------------------------------
 def parse_label_form(pages: list[ExtractedPage], filename: str, pdf_bytes: bytes, cfg: dict[str, Any],
                      warnings: Optional[list[str]] = None):
+    from app.services.causality_assessment import build_suspect_assessment, detect_assessment_method
     from app.services.cdms_parser import map_route_to_e2b_code
     from app.services.excel_parser import _map_causality, build_deterministic_narratives
     from app.services.extractor import _postprocess_extracted_e2b
 
     tcfg, ccfg, vocab = cfg.get("tables", {}), cfg.get("columns", {}), cfg.get("vocab", {})
     warn = warnings if warnings is not None else []
+    all_text = "\n".join(p.text for p in pages)
 
     def al(*keys: str) -> dict[str, list[str]]:
         return {k: [_c(a) for a in ccfg.get(k, [])] for k in keys}
@@ -601,11 +603,13 @@ def parse_label_form(pages: list[ExtractedPage], filename: str, pdf_bytes: bytes
         if d.g_k_1_characterization == "1":
             if action_code:
                 d.g_k_8_action_taken = action_code  # type: ignore[assignment]
-            if reactions:
-                d.g_k_9_i_drug_reaction_matrix.append(DrugReactionAssessment(
-                    reaction_id=reactions[0].id, reporter_causality=reactions[0].investigator_causality_who_umc,
-                    company_causality_who_umc=reactions[0].investigator_causality_who_umc,
-                    company_causality_binary=reactions[0].investigator_causality_binary))
+            rx0 = reactions[0] if reactions else None
+            d.g_k_9_i_drug_reaction_matrix.append(build_suspect_assessment(
+                rx0.id if rx0 else None,
+                result=rx0.investigator_causality_who_umc if rx0 else None,
+                who_umc=rx0.investigator_causality_who_umc if rx0 else None,
+                binary=rx0.investigator_causality_binary if rx0 else None,
+                method=detect_assessment_method(all_text)))
 
     # --- 검사 ---
     labs: list[TestResultItem] = []

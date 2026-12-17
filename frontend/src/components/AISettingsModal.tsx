@@ -413,7 +413,7 @@ export const AISettingsModal: React.FC<AISettingsModalProps> = ({ open, onClose,
                     <span>
                       <strong>외부 AI 전송 제한 정책:</strong> 이 API 키는 오직{' '}
                       <strong>4단계 공개 논문 초록 번역·요약</strong>,{' '}
-                      <strong>5단계 [문헌 저장 및 요약] 선택 문헌 분석(Zero-PII 화이트리스트: 4단계 검색 의심약물명·이상사례명(미검색 시 추출값)·인과성 등급/사유·공개 문헌 텍스트만 전송)</strong>,
+                      <strong>5단계 [문헌 저장 및 요약] 선택 문헌 분석(Zero-PII 화이트리스트: 4단계 검색 의심약물명·이상사례명(미검색 시 추출값)·선택 공개 문헌 + 5단계 인과성 등급·사유, 예측성 판정·참조유형·사유(날짜 자동 제외)만 전송)</strong>,
                       연결 테스트에만 사용됩니다. SAE 원문·환자·사례 데이터는 로컬에서만 처리되며 외부 AI로 절대 전송되지 않습니다.
                     </span>
                   </div>

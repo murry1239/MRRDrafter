@@ -2,6 +2,13 @@ import React, { useState } from 'react';
 import { Plus, Trash2, Pill, Search } from 'lucide-react';
 import type { CaseRecord, DrugItem, MedDRASearchItem } from '../../types/case';
 import { MedDRABrowserModal } from '../MedDRABrowserModal';
+import {
+  DEFAULT_SOURCE_OF_ASSESSMENT,
+  WHO_UMC_CATEGORIES,
+  ensureSuspectAssessment,
+  patchAssessment,
+  resolveAssessmentView,
+} from '../../utils/drugCausality';
 
 interface DrugsTabProps {
   caseRecord: CaseRecord;
@@ -24,6 +31,22 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
     const next = [...drugs];
     next[idx] = { ...next[idx], ...patch };
     setDrugs(next);
+  };
+
+  const changeRole = (idx: number, role: DrugItem['g_k_1_characterization']) => {
+    const current = drugs[idx];
+    const changed: DrugItem = { ...current, g_k_1_characterization: role };
+    // Concomitant(2) -> Suspect(1): 인과관계 평가(G.k.9.i.2.r) 행 초기화(기존 값 보존)
+    const next = role === '1' && current.g_k_1_characterization !== '1' ? ensureSuspectAssessment(changed, caseRecord) : changed;
+    const all = [...drugs];
+    all[idx] = next;
+    setDrugs(all);
+  };
+
+  const editAssessment = (idx: number, patch: { source?: string; method?: string; result?: string }) => {
+    const all = [...drugs];
+    all[idx] = patchAssessment(drugs[idx], caseRecord, patch);
+    setDrugs(all);
   };
 
   const applyIndicationMedDRA = (idx: number, item: MedDRASearchItem) => {
@@ -54,34 +77,33 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
   };
 
   const addDrug = () => {
-    setDrugs([
-      ...drugs,
-      {
-        id: `drug-${drugs.length + 1}`,
-        g_k_1_characterization: '1',
-        g_k_2_2_medicinal_product_name: null,
-        g_k_2_3_r_substances: [{ substance_name: null, strength_value: null, strength_unit: null }],
-        g_k_4_r_dosage: [
-          {
-            dose_value: null,
-            dose_unit: null,
-            frequency_text: null,
-            start_date: null,
-            end_date: null,
-            ongoing: null,
-            route: null,
-            route_e2b_code: null,
-            dosage_text: null,
-          },
-        ],
-        g_k_7_r_indications: [
-          { verbatim: null, indication_ko: null, indication_en: null, meddra_pt_name: null, meddra_pt_code: null },
-        ],
-        g_k_8_action_taken: null,
-        rechallenge_result: null,
-        g_k_9_i_drug_reaction_matrix: [],
-      },
-    ]);
+    const newDrug: DrugItem = {
+      id: `drug-${drugs.length + 1}`,
+      g_k_1_characterization: '1',
+      g_k_2_2_medicinal_product_name: null,
+      g_k_2_3_r_substances: [{ substance_name: null, strength_value: null, strength_unit: null }],
+      g_k_4_r_dosage: [
+        {
+          dose_value: null,
+          dose_unit: null,
+          frequency_text: null,
+          start_date: null,
+          end_date: null,
+          ongoing: null,
+          route: null,
+          route_e2b_code: null,
+          dosage_text: null,
+        },
+      ],
+      g_k_7_r_indications: [
+        { verbatim: null, indication_ko: null, indication_en: null, meddra_pt_name: null, meddra_pt_code: null },
+      ],
+      g_k_8_action_taken: null,
+      rechallenge_result: null,
+      g_k_9_i_drug_reaction_matrix: [],
+    };
+    // 새 의심약물('1')은 인과관계 평가(G.k.9.i.2.r) 행을 기본값으로 초기화
+    setDrugs([...drugs, ensureSuspectAssessment(newDrug, caseRecord)]);
   };
 
   const activeInd =
@@ -128,6 +150,7 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
           meddra_pt_code: null,
         };
         const isSuspect = drug.g_k_1_characterization === '1';
+        const assessment = resolveAssessmentView(drug, caseRecord);
 
         return (
           <div
@@ -165,11 +188,7 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
                 <select
                   className={inputCls}
                   value={drug.g_k_1_characterization}
-                  onChange={(e) =>
-                    updateDrug(idx, {
-                      g_k_1_characterization: e.target.value as DrugItem['g_k_1_characterization'],
-                    })
-                  }
+                  onChange={(e) => changeRole(idx, e.target.value as DrugItem['g_k_1_characterization'])}
                 >
                   <option value="1">1 - Suspect (의심약물)</option>
                   <option value="2">2 - Concomitant (병용약물)</option>
@@ -306,6 +325,49 @@ export const DrugsTab: React.FC<DrugsTabProps> = ({ caseRecord, onChange }) => {
                   }
                 />
               </div>
+
+              {isSuspect && (
+                <div className="sm:col-span-4 rounded-lg border border-blue-200 bg-white p-3.5">
+                  <div className="mb-2 text-[14.5px] font-bold text-blue-900">
+                    인과관계 평가 (SAE Report 기준 · G.k.9.i.2.r)
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className={labelCls}>평가자 (G.k.9.i.2.r.1)</label>
+                      <input
+                        className={inputCls}
+                        value={assessment.source}
+                        placeholder={DEFAULT_SOURCE_OF_ASSESSMENT}
+                        onChange={(e) => editAssessment(idx, { source: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>평가방법 (G.k.9.i.2.r.2)</label>
+                      <input
+                        className={inputCls}
+                        value={assessment.method}
+                        placeholder="예: WHO-UMC, Naranjo"
+                        onChange={(e) => editAssessment(idx, { method: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>평가결과 (G.k.9.i.2.r.3)</label>
+                      <input
+                        className={inputCls}
+                        list={`who-umc-options-${idx}`}
+                        value={assessment.result}
+                        placeholder="예: Possible (가능함)"
+                        onChange={(e) => editAssessment(idx, { result: e.target.value })}
+                      />
+                      <datalist id={`who-umc-options-${idx}`}>
+                        {WHO_UMC_CATEGORIES.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         );

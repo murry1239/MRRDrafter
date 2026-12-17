@@ -314,7 +314,16 @@ class DrugIndication(BaseModel):
 class DrugReactionAssessment(BaseModel):
     """ICH E2B(R3) Section G.k.9.i — Drug-Reaction Matrix."""
 
-    reaction_id: str
+    reaction_id: str = Field(default="ae-1")
+    source_of_assessment: Optional[str] = Field(
+        default="연구자(Investigator)", description="G.k.9.i.2.r.1 평가자 (Source of Assessment)"
+    )
+    method_of_assessment: Optional[str] = Field(
+        default=None, description="G.k.9.i.2.r.2 평가방법 (Method of Assessment)"
+    )
+    result_of_assessment: Optional[str] = Field(
+        default=None, description="G.k.9.i.2.r.3 평가결과 (Result of Assessment)"
+    )
     time_to_onset_text: Optional[str] = None
     dechallenge_result: Optional[str] = None
     rechallenge_result: Optional[str] = None

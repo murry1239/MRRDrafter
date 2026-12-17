@@ -29,6 +29,7 @@ from app.exporters.mrr.docxtpl_renderer import DocxTplMRRRenderer
 from app.exporters.mrr.view_model import build_mrr_view_model
 from app.schemas.case import CaseRecord
 from app.services.cdms_parser import compute_target_date_plus_days
+from app.services.excel_parser import _map_causality
 
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -366,6 +367,17 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     # Rows 6-8: Related to IP/Product? (by Investigators or HCP)
     inv_who = (rx.investigator_causality_who_umc if rx else None) or ma.relatedness.who_umc_category
     inv_bin = rx.investigator_causality_binary if rx else None
+    inv_custom_text: Optional[str] = None
+    # 2단계 DrugsTab(G.k.9.i.2.r.3)에서 사용자가 편집한 의심약물 평가결과를 최우선 반영
+    suspect = next((d for d in e2b.drugs if d.g_k_1_characterization == "1" and d.g_k_9_i_drug_reaction_matrix), None)
+    m0 = suspect.g_k_9_i_drug_reaction_matrix[0] if suspect else None
+    m0_text = ((m0.result_of_assessment or m0.reporter_causality or "").strip()) if m0 else ""
+    if m0_text:
+        mapped_who, mapped_bin = _map_causality(m0_text)
+        if mapped_who:
+            inv_who, inv_bin = mapped_who, mapped_bin
+        else:
+            inv_custom_text = m0_text  # WHO-UMC 범주 밖 자유 입력: Row 15에만 표시, 체크박스는 기존 값 유지
     if not inv_bin and inv_who:
         inv_bin = "Not Related" if inv_who == "Unlikely" else "Related"
 
@@ -566,7 +578,7 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         r15_cell._tc.append(nested_tbl_el)
 
     outcome_ko = OUTCOME_KO_LABELS.get((rx.e_i_7_outcome if rx else None) or "", "미기재")
-    inv_caus_ko = CAUSALITY_KO_LABELS.get(inv_who or "", inv_who or "미기재")
+    inv_caus_ko = inv_custom_text or CAUSALITY_KO_LABELS.get(inv_who or "", inv_who or "미기재")
     _append_p(r15_cell, f"이상사례 결과: {outcome_ko}")
     _append_p(r15_cell, f"인과관계 평가: {inv_caus_ko}")
     inv_op = (rx.investigator_opinion if rx else None) or case.narratives.h_2_reporter_comments

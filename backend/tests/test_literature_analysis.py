@@ -21,6 +21,11 @@ def _case():
     ma = c.medical_assessment
     ma.relatedness.who_umc_category = "Possible"
     ma.relatedness.rationale = "시간적 연관성이 있고 다른 원인이 불분명함."
+    ma.expectedness.category = "Expected"
+    ma.expectedness.reference_type = "Product Information"
+    ma.expectedness.product_info_update_date = "2024-03-05"
+    ma.expectedness.rationale = "허가사항에 간효소 상승이 기재되어 있음."
+    c.source_document.markdown_text = "SAE-ORIGINAL-TEXT-MARKER subject details"
     ma.pubmed.articles = [PubMedArticle(number=1, pmid="111", title="Liver injury with Drugsubstanol", journal="J Hepatol",
                                         pub_year="2020", doi="10.1/abc", abstract="Incidence was 2.5% in 400 patients.")]
     return c
@@ -77,6 +82,51 @@ def test_rationale_dates_masked_and_identifiers_blocked(tmp_path):
     c.medical_assessment.relatedness.rationale = "Seoul Test Hospital 입원"
     with pytest.raises(la.PayloadPolicyError):
         la.build_payload(c, art, tmp_path)
+
+
+def test_payload_expectedness_is_step5_only_and_masks_dates(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+    c.medical_assessment.expectedness.rationale = "2025-01-31 개정 허가사항 기준 예측됨"
+    payload, _, notes = la.build_payload(c, art, tmp_path)
+    assert set(payload["expectedness"]) == la.ALLOWED_EXPECTEDNESS_FIELDS
+    assert payload["expectedness"]["category"] == "Expected"
+    assert payload["expectedness"]["reference_type"] == "Product Information"
+    assert "2025-01-31" not in payload["expectedness"]["rationale"] and "[날짜 제외]" in payload["expectedness"]["rationale"]
+    assert any("예측성" in n for n in notes)
+    dumped = json.dumps(payload, ensure_ascii=False)
+    for leaked in ("2024-03-05", "SAE-ORIGINAL-TEXT-MARKER", "홍길동", "S03-006", "Seoul Test Hospital"):
+        assert leaked not in dumped
+    assert set(payload) == la.ALLOWED_TOP_FIELDS
+
+
+def test_payload_omits_expectedness_when_unassessed(tmp_path):
+    c = _case()
+    c.medical_assessment.expectedness.category = None
+    apply_selected_article_numbers(c, "1")
+    payload, _, _ = la.build_payload(c, c.medical_assessment.pubmed.articles[0], tmp_path)
+    assert "expectedness" not in payload
+
+
+def test_expectedness_rationale_blocks_identifiers(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+    for bad in ("대상자 S03-006 사례", "Seoul Test Hospital 기준", "연락처 test@example.com"):
+        c.medical_assessment.expectedness.rationale = bad
+        with pytest.raises(la.PayloadPolicyError):
+            la.build_payload(c, art, tmp_path)
+
+
+def test_whitelist_rejects_bad_expectedness_keys():
+    with pytest.raises(la.PayloadPolicyError):
+        la.assert_payload_whitelisted({"expectedness": {"category": "Expected", "product_info_update_date": "2024-01-01"}})
+    assert "expectedness" in la.ALLOWED_TOP_FIELDS
+
+
+def test_system_prompt_describes_step4_step5_inputs():
+    assert "Step 4" in la.SYSTEM_PROMPT and "Step 5" in la.SYSTEM_PROMPT and "expectedness" in la.SYSTEM_PROMPT
 
 
 def test_unlisted_field_is_rejected():
