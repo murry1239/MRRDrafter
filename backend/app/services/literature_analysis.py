@@ -1,19 +1,19 @@
 """[문헌조사] 분석 — [문헌검색기4MRR]와 같은 외부 AI 엔진(사용자가 설정한 LLM)으로 수행.
 
 외부로 나가는 데이터는 '화이트리스트 필터'를 통과한 아래 필드뿐이다(Zero-PII):
-  - drug_substances : 의심약물 성분명 (G.k.2.3.r)
-  - adverse_events  : 이상사례명 (E.i.1.1a)
+  - drug_substances : 4단계 [문헌검색기4MRR]에서 실제 검색에 사용한 의심약물명 (미검색 시 추출 의심약물 성분명 G.k.2.3.r fallback)
+  - adverse_events  : 4단계 [문헌검색기4MRR]에서 실제 검색에 사용한 이상사례명 (미검색 시 추출 이상사례명 E.i.1.1a fallback)
   - causality       : 사용자가 작성한 1. 인과성 평가의 등급 + 의학적 사유(날짜 마스킹, 식별값 검사)
   - literature      : 번호·제목·저널·연도·본문 텍스트(공개 문헌 전문 발췌 또는 초록)
 피험자번호·이니셜·생년월일·기관명·연구자·의뢰자 관리번호·Case Narrative 원문 등은 프롬프트 구성 코드가 접근조차 하지 않으며,
-케이스의 식별값이 (사유/문헌 텍스트에) 섞여 있으면 차단 또는 제외한다.
+케이스의 식별값이 (사유/검색어/문헌 텍스트에) 섞여 있으면 차단 또는 제외한다.
 """
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Iterable, Optional
 
 from app.schemas.assessment import PubMedArticle
 from app.schemas.case import CaseRecord
@@ -36,14 +36,14 @@ ALLOWED_LITERATURE_FIELDS = frozenset({"number", "title", "journal", "year", "so
 _DATE = _PATTERNS["날짜"]
 _BLOCK_PATTERNS = {k: v for k, v in _PATTERNS.items() if k != "날짜"}
 
-SYSTEM_PROMPT = f"""You are a pharmacovigilance literature reviewer. Analyse ONLY the single paper given in "literature" for the relationship between the suspect drug substance(s) and the adverse event(s), and relate it to the user's causality assessment.
+SYSTEM_PROMPT = f"""You are a pharmacovigilance literature reviewer. Analyse ONLY the single paper given in "literature" strictly focusing on the relationship between the target suspect drug(s) in "drug_substances" and the target adverse event(s) in "adverse_events", and relate it to the user's causality assessment.
 
 STRICT RULES
 1. Use only what is written in literature.text. Never invent or estimate incidence, frequency, risk ratios, sample sizes or mechanisms. Copy numbers exactly as written.
-2. incidence.text: quote/summarise the figures stated in the paper (%, incidence rate, risk ratio, etc.). incidence.location is "초록" if the figure is in the abstract part ([ABSTRACT]) or "본문" if in the body part. If the paper gives no figure, set incidence.text to "{NO_INCIDENCE}" and location to "미기재".
-3. mechanism: summarise the pathophysiology/mechanism described in the paper; if none, write "{NO_MECHANISM}".
+2. incidence.text: quote/summarise the figures stated in the paper (%, incidence rate, risk ratio, etc.) relevant to the target drug(s) in "drug_substances" and adverse event(s) in "adverse_events". incidence.location is "초록" if the figure is in the abstract part ([ABSTRACT]) or "본문" if in the body part. If the paper gives no figure, set incidence.text to "{NO_INCIDENCE}" and location to "미기재".
+3. mechanism: summarise the pathophysiology/mechanism described in the paper for the target drug(s) and adverse event(s); if none, write "{NO_MECHANISM}".
 4. Do not change or re-judge the user's causality grade. In causality_link explain how this paper supports / is insufficient for / conflicts with the user's medical rationale, and state "stance" as one of support, insufficient, conflict.
-5. Answer in Korean (keep drug names, MedDRA terms and numbers as in the source). Be concise: 1-3 sentences per field.
+5. Base and anchor all fields (relatedness, incidence, mechanism, causality_link) explicitly on the suspect drug name(s) in "drug_substances" and adverse event term(s) in "adverse_events" provided in the input JSON. Answer in Korean (keep the provided drug names, adverse event terms, MedDRA terms and numbers as written). Be concise: 1-3 sentences per field.
 6. Return ONLY a JSON object:
 {{"relatedness": str, "incidence": {{"text": str, "location": "초록"|"본문"|"미기재"}}, "mechanism": str, "causality_link": str, "stance": "support"|"insufficient"|"conflict"}}"""
 
@@ -76,18 +76,61 @@ def event_terms(case: CaseRecord) -> list[str]:
     return out
 
 
+def _normalize_terms(raw: Optional[str | Iterable[str]]) -> list[str]:
+    """쉼표 구분 문자열 또는 문자열 목록을 중복 없는 비어있지 않은 용어 목록으로 정규화한다."""
+    if raw is None:
+        return []
+    items = [raw] if isinstance(raw, str) else list(raw)
+    out: list[str] = []
+    for item in items:
+        if item is None:
+            continue
+        for part in str(item).split(","):
+            t = re.sub(r"\s+", " ", part).strip()
+            if t and t not in out:
+                out.append(t)
+    return out
+
+
+def resolve_drug_terms(case: CaseRecord, search_drug_terms: Optional[str | Iterable[str]] = None) -> list[str]:
+    """외부 AI에 전송할 의심약물명 결정: 1) 요청의 4단계 검색어 → 2) 저장된 4단계 검색어 → 3) 추출 의심약물 성분명 fallback."""
+    explicit = _normalize_terms(search_drug_terms)
+    if explicit:
+        return explicit
+    stored = _normalize_terms(case.medical_assessment.pubmed.drug_terms)
+    if stored:
+        return stored
+    return suspect_substances(case)
+
+
+def resolve_ae_terms(case: CaseRecord, search_ae_terms: Optional[str | Iterable[str]] = None) -> list[str]:
+    """외부 AI에 전송할 이상사례명 결정: 1) 요청의 4단계 검색어 → 2) 저장된 4단계 검색어 → 3) 추출 이상사례명 fallback."""
+    explicit = _normalize_terms(search_ae_terms)
+    if explicit:
+        return explicit
+    stored = _normalize_terms(case.medical_assessment.pubmed.ae_terms)
+    if stored:
+        return stored
+    return event_terms(case)
+
+
 def selected_articles(case: CaseRecord) -> list[PubMedArticle]:
     arts = [a for a in case.medical_assessment.pubmed.articles if a.selected_for_mrr]
     return sorted(arts, key=lambda a: (a.number is None, a.number or 0))
 
 
-def readiness(case: CaseRecord) -> list[str]:
+def readiness(
+    case: CaseRecord,
+    *,
+    drug_terms: Optional[str | Iterable[str]] = None,
+    ae_terms: Optional[str | Iterable[str]] = None,
+) -> list[str]:
     ma = case.medical_assessment
     missing: list[str] = []
-    if not suspect_substances(case):
-        missing.append("의심약물 성분명(G.k.2.3.r)이 없습니다")
-    if not event_terms(case):
-        missing.append("이상사례명(E.i.1.1a)이 없습니다")
+    if not resolve_drug_terms(case, drug_terms):
+        missing.append("의심약물명(4단계 검색어 또는 성분명 G.k.2.3.r)이 없습니다")
+    if not resolve_ae_terms(case, ae_terms):
+        missing.append("이상사례명(4단계 검색어 또는 E.i.1.1a)이 없습니다")
     if not (ma.relatedness.who_umc_category or ma.relatedness.binary_category):
         missing.append("인과성 등급이 선택되지 않았습니다")
     if not ma.relatedness.rationale.strip():
@@ -132,14 +175,33 @@ def assert_payload_whitelisted(payload: dict) -> None:
         raise PayloadPolicyError("문헌 필드에 허용되지 않은 키가 있습니다.")
 
 
-def build_payload(case: CaseRecord, art: PubMedArticle, ref_dir: Path) -> tuple[dict, str, list[str]]:
+def build_payload(
+    case: CaseRecord,
+    art: PubMedArticle,
+    ref_dir: Path,
+    *,
+    drug_terms: Optional[str | Iterable[str]] = None,
+    ae_terms: Optional[str | Iterable[str]] = None,
+) -> tuple[dict, str, list[str]]:
     """(요청 payload, 근거 구분('전문 발췌'|'초록'), 안내 노트). 허용 필드만 조립한다."""
     ma = case.medical_assessment
     notes: list[str] = []
     rationale, n1 = sanitize_user_text(ma.relatedness.rationale, case, "인과성 평가 사유")
     notes += n1
-    substances = [sanitize_user_text(x, case, "의심약물 성분명")[0] for x in suspect_substances(case)]
-    events = [sanitize_user_text(x, case, "이상사례명")[0] for x in event_terms(case)]
+    substances: list[str] = []
+    for x in resolve_drug_terms(case, drug_terms):
+        cleaned, n_d = sanitize_user_text(x, case, "의심약물명")
+        substances.append(cleaned)
+        for note in n_d:
+            if note not in notes:
+                notes.append(note)
+    events: list[str] = []
+    for x in resolve_ae_terms(case, ae_terms):
+        cleaned, n_e = sanitize_user_text(x, case, "이상사례명")
+        events.append(cleaned)
+        for note in n_e:
+            if note not in notes:
+                notes.append(note)
 
     abstract = re.sub(r"\s+", " ", art.abstract or "").strip()
     paras, boost = ([], set())
@@ -215,10 +277,18 @@ def compose_survey(articles: list[PubMedArticle]) -> str:
     return "\n".join(lines)
 
 
-async def analyze_article(case: CaseRecord, art: PubMedArticle, ref_dir: Path, llm: BaseLLMProvider) -> list[str]:
-    payload, basis, notes = build_payload(case, art, ref_dir)
+async def analyze_article(
+    case: CaseRecord,
+    art: PubMedArticle,
+    ref_dir: Path,
+    llm: BaseLLMProvider,
+    *,
+    drug_terms: Optional[str | Iterable[str]] = None,
+    ae_terms: Optional[str | Iterable[str]] = None,
+) -> list[str]:
+    payload, basis, notes = build_payload(case, art, ref_dir, drug_terms=drug_terms, ae_terms=ae_terms)
     body = json.dumps(payload, ensure_ascii=False)
-    log_egress(f"{llm.provider_name}/{llm.model_name}", TASK, items=1, chars=len(body), note="화이트리스트 필드만(성분명·AE명·인과성·공개 문헌)")
+    log_egress(f"{llm.provider_name}/{llm.model_name}", TASK, items=1, chars=len(body), note="화이트리스트 필드만(4단계 검색 약물명·AE명 우선/추출값 fallback·인과성·공개 문헌)")
     raw = await llm.generate_json(SYSTEM_PROMPT, body, task_name=TASK)
     if not isinstance(raw, dict) or not raw:
         raise RuntimeError("외부 AI가 빈 응답을 반환했습니다.")
@@ -228,7 +298,14 @@ async def analyze_article(case: CaseRecord, art: PubMedArticle, ref_dir: Path, l
     return warns
 
 
-async def stream_summary(case: CaseRecord, ref_dir: Path, llm: BaseLLMProvider) -> AsyncIterator[dict]:
+async def stream_summary(
+    case: CaseRecord,
+    ref_dir: Path,
+    llm: BaseLLMProvider,
+    *,
+    drug_terms: Optional[str | Iterable[str]] = None,
+    ae_terms: Optional[str | Iterable[str]] = None,
+) -> AsyncIterator[dict]:
     """[저장 및 요약]: ① 원문 저장(PMC·Unpaywall, 실패 시 초록 폴백) ② 문헌별 외부 AI 분석 ③ [문헌조사] 초안 구성."""
     arts = selected_articles(case)
     for art in arts:
@@ -238,7 +315,7 @@ async def stream_summary(case: CaseRecord, ref_dir: Path, llm: BaseLLMProvider) 
     errors: list[str] = []
     for art in arts:
         try:
-            warns = await analyze_article(case, art, ref_dir, llm)
+            warns = await analyze_article(case, art, ref_dir, llm, drug_terms=drug_terms, ae_terms=ae_terms)
             yield {"stage": "analyze", "number": art.number, "basis": art.extraction_basis, "warnings": warns}
         except PayloadPolicyError:
             raise

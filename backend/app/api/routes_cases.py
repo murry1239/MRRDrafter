@@ -307,9 +307,13 @@ class LiteratureSurveyPayload(BaseModel):
 
 
 @router.get("/{case_id}/literature-survey/readiness")
-async def literature_survey_readiness(case_id: str) -> dict:
+async def literature_survey_readiness(
+    case_id: str,
+    drug_terms: Optional[str] = None,
+    ae_terms: Optional[str] = None,
+) -> dict:
     case = _get_case_or_404(case_id)
-    missing = literature_analysis.readiness(case)
+    missing = literature_analysis.readiness(case, drug_terms=drug_terms, ae_terms=ae_terms)
     return {"ready": not missing, "missing": missing}
 
 

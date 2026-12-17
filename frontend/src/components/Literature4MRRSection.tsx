@@ -19,12 +19,17 @@ import {
 import { api } from '../api/client';
 import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 import type { CaseRecord, LiteratureSearchSource, SystemStatus } from '../types/case';
+import {
+  normalizeLiteratureTerms,
+  type LiteratureSearchTerms,
+} from '../utils/literatureTerms';
 
 interface Props {
   caseRecord: CaseRecord;
   systemStatus: SystemStatus | null;
   dirty?: boolean;
   onCaseUpdated: (updated: CaseRecord) => void;
+  onSearchExecuted?: (terms: LiteratureSearchTerms) => void;
   onSaveCaseIfDirty?: () => Promise<CaseRecord | null>;
   onOpenAISettings: () => void;
   onRefreshSystemStatus?: () => Promise<void> | void;
@@ -77,6 +82,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
   systemStatus,
   dirty = false,
   onCaseUpdated,
+  onSearchExecuted,
   onSaveCaseIfDirty,
   onOpenAISettings,
   onRefreshSystemStatus,
@@ -258,6 +264,14 @@ export const Literature4MRRSection: React.FC<Props> = ({
       if (resPm.source_status === 'api_error' && resPm.error_message) {
         onToast('error', resPm.error_message);
       } else {
+        onSearchExecuted?.({
+          drugTerms: normalizeLiteratureTerms(
+            resPm.drug_terms && resPm.drug_terms.length > 0 ? resPm.drug_terms : drugTerms,
+          ),
+          aeTerms: normalizeLiteratureTerms(
+            resPm.ae_terms && resPm.ae_terms.length > 0 ? resPm.ae_terms : aeTerms,
+          ),
+        });
         onToast(
           'success',
           `[문헌검색기4MRR · ${sourceLabel}] 총 ${resPm.articles.length}편을 검색했습니다.`,
@@ -323,7 +337,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
           <span>
             <strong>AI 사용 전용 구간 (문헌검색기4MRR · Zero-PII):</strong> 환자 개인정보는 전송되지 않으며,
             오직 <strong>[의심약물명 + 이상사례명]</strong> 비식별 키워드로 <strong>PubMed 또는 Consensus</strong>를 검색하고
-            공개 논문 초록의 한글 번역/요약과, 5단계 [저장 및 요약]의 선택 문헌 분석(성분명·이상사례명·인과성 사유·공개 문헌만 전송)에 AI를 사용합니다.
+            공개 논문 초록의 한글 번역/요약과, 5단계 [문헌 저장 및 요약]의 선택 문헌 분석(4단계 검색 의심약물명·이상사례명, 인과성 사유, 공개 문헌만 전송)에 AI를 사용합니다.
           </span>
         </div>
         <button

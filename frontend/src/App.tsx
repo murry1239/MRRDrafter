@@ -38,6 +38,7 @@ import { EventsLabsTab } from './components/tabs/EventsLabsTab';
 import { NarrativeTab } from './components/tabs/NarrativeTab';
 import { Literature4MRRSection } from './components/Literature4MRRSection';
 import { UserAssessmentSection } from './components/UserAssessmentSection';
+import type { LiteratureSearchTerms } from './utils/literatureTerms';
 
 type ParseSubTab = 'patient' | 'drugs' | 'events' | 'narrative' | 'json';
 
@@ -59,6 +60,9 @@ export default function App() {
   const [validation, setValidation] = useState<ExportValidationResult | null>(null);
   const [xmlPreview, setXmlPreview] = useState<string | null>(null);
   const [loadingXml, setLoadingXml] = useState(false);
+  const [searchedLitTermsByCase, setSearchedLitTermsByCase] = useState<
+    Record<string, LiteratureSearchTerms>
+  >({});
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -266,6 +270,12 @@ export default function App() {
       await api.deleteCase(target.case_id);
       const remaining = recentCases.filter((c) => c.case_id !== target.case_id);
       setRecentCases(remaining);
+      setSearchedLitTermsByCase((prev) => {
+        if (!(target.case_id in prev)) return prev;
+        const next = { ...prev };
+        delete next[target.case_id];
+        return next;
+      });
       if (activeCase?.case_id === target.case_id) {
         if (remaining.length > 0) {
           await openCase(remaining[0]);
@@ -295,6 +305,7 @@ export default function App() {
       const res = await api.deleteAllCases();
       setRecentCases([]);
       setActiveCase(null);
+      setSearchedLitTermsByCase({});
       setValidation(null);
       setXmlPreview(null);
       setDirty(false);
@@ -1020,6 +1031,12 @@ export default function App() {
                 systemStatus={systemStatus}
                 dirty={dirty}
                 onCaseUpdated={handleCaseSyncedFromServer}
+                onSearchExecuted={(terms) =>
+                  setSearchedLitTermsByCase((prev) => ({
+                    ...prev,
+                    [activeCase.case_id]: terms,
+                  }))
+                }
                 onSaveCaseIfDirty={handleSave}
                 onOpenAISettings={() => setAiSettingsOpen(true)}
                 onRefreshSystemStatus={refreshSystemStatus}
@@ -1048,6 +1065,7 @@ export default function App() {
 
               <UserAssessmentSection
                 caseRecord={activeCase}
+                searchedLiteratureTerms={searchedLitTermsByCase[activeCase.case_id] ?? null}
                 validation={validation}
                 systemStatus={systemStatus}
                 dirty={dirty}

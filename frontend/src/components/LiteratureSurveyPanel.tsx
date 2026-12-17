@@ -11,9 +11,16 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CaseRecord, SystemStatus } from '../types/case';
+import {
+  buildLiteratureSummarizePayload,
+  resolveLiteratureSurveyTerms,
+  type LiteratureSearchTerms,
+  type ResolvedLiteratureTerms,
+} from '../utils/literatureTerms';
 
 interface Props {
   caseRecord: CaseRecord;
+  searchedLiteratureTerms?: LiteratureSearchTerms | null;
   dirty?: boolean;
   systemStatus?: SystemStatus | null;
   onChange: (updated: CaseRecord) => void;
@@ -30,24 +37,19 @@ type ArticleProgress = {
   done?: boolean;
 };
 
-function computeClientReadiness(caseRecord: CaseRecord): string[] {
+function computeClientReadiness(
+  caseRecord: CaseRecord,
+  resolvedTerms: ResolvedLiteratureTerms,
+): string[] {
   const ma = caseRecord.medical_assessment;
   const missing: string[] = [];
 
-  const hasSuspectSubstance = caseRecord.e2b.drugs.some((d) => {
-    if (d.g_k_1_characterization !== '1' && d.g_k_1_characterization !== '3') return false;
-    const hasSub = d.g_k_2_3_r_substances.some((s) => Boolean((s.substance_name || '').trim()));
-    return hasSub || Boolean((d.g_k_2_2_medicinal_product_name || '').trim());
-  });
-  if (!hasSuspectSubstance) {
-    missing.push('의심약물 성분명(G.k.2.3.r)이 없습니다');
+  if (resolvedTerms.drugTerms.length === 0) {
+    missing.push('의심약물명(4단계 검색어 또는 성분명 G.k.2.3.r)이 없습니다');
   }
 
-  const hasEventTerm = caseRecord.e2b.reactions.some((r) =>
-    Boolean((r.e_i_1_1a_verbatim_term || r.term_en || r.term_ko || '').trim()),
-  );
-  if (!hasEventTerm) {
-    missing.push('이상사례명(E.i.1.1a)이 없습니다');
+  if (resolvedTerms.aeTerms.length === 0) {
+    missing.push('이상사례명(4단계 검색어 또는 E.i.1.1a)이 없습니다');
   }
 
   if (!(ma.relatedness.who_umc_category || ma.relatedness.binary_category)) {
@@ -66,12 +68,13 @@ function computeClientReadiness(caseRecord: CaseRecord): string[] {
 }
 
 /**
- * MRR [문헌조사] 초안: [저장 및 요약] 버튼 → 선택 문헌 원문 저장(PMC·Unpaywall, 유료는 초록 폴백) →
+ * MRR [문헌조사] 초안: [문헌 저장 및 요약] 버튼 → 선택 문헌 원문 저장(PMC·Unpaywall, 유료는 초록 폴백) →
  * [문헌검색기4MRR]와 같은 외부 AI 엔진으로 발생률·병태생리·인과성 근거 추출 → 초안 작성.
- * 외부로 전송되는 것은 성분명·이상사례명·인과성 등급/사유·공개 문헌 텍스트뿐입니다(Zero-PII 화이트리스트).
+ * 외부로 전송되는 것은 4단계 검색 의심약물명·이상사례명(미검색 시 추출값 fallback)·인과성 등급/사유·공개 문헌 텍스트뿐입니다(Zero-PII 화이트리스트).
  */
 export const LiteratureSurveyPanel: React.FC<Props> = ({
   caseRecord,
+  searchedLiteratureTerms,
   dirty = false,
   systemStatus,
   onChange,
@@ -102,7 +105,8 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
     };
   }, [caseRecord.case_id]);
 
-  const missingPrereqs = computeClientReadiness(caseRecord);
+  const resolvedTerms = resolveLiteratureSurveyTerms(caseRecord, searchedLiteratureTerms);
+  const missingPrereqs = computeClientReadiness(caseRecord, resolvedTerms);
   const selectedArticles = ma.pubmed.articles.filter((a) => a.selected_for_mrr);
   const totalSelected = selectedArticles.length;
   const completedAnalyzeCount = Object.values(progressMap).filter((p) => p.done || p.error).length;
@@ -123,14 +127,22 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
     setRunning(true);
     setStatus('선택 문헌 원문 저장 및 외부 AI 분석 준비 중…');
     try {
+      let activeRecord = latest.current;
       if (dirty && onSaveCaseIfDirty) {
         const saved = await onSaveCaseIfDirty();
         if (!saved) return;
+        activeRecord = saved;
       }
       const ctrl = new AbortController();
       abortRef.current = ctrl;
+      const summarizePayload = buildLiteratureSummarizePayload(
+        activeRecord,
+        searchedLiteratureTerms,
+      );
       const resp = await fetch(api.literatureSummarizeUrl(caseRecord.case_id), {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(summarizePayload),
         signal: ctrl.signal,
       });
       if (!resp.ok) {
@@ -231,14 +243,14 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
 
       if (partialAnalyzeErrors > 0) {
         setStatus(
-          `완료 (일부 문헌 ${partialAnalyzeErrors}편 실패) — 아래 경고와 초안을 확인한 뒤 [저장]하세요.`,
+          `완료 (일부 문헌 ${partialAnalyzeErrors}편 실패) — 아래 경고와 초안을 확인한 뒤 [작성내용 저장]하세요.`,
         );
         onToast(
           'error',
           `문헌 분석 완료 (총 ${totalSelected}편 중 ${partialAnalyzeErrors}편 실패 — 경고를 확인해 주세요).`,
         );
       } else {
-        setStatus('완료 — 초안을 검토·수정한 뒤 [저장]하세요.');
+        setStatus('완료 — 초안을 검토·수정한 뒤 [작성내용 저장]하세요.');
         onToast('success', `[문헌조사] 초안을 생성했습니다 (총 ${totalSelected}편 분석 완료).`);
       }
     } catch (e) {
@@ -309,18 +321,54 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
       </div>
 
       <p className="text-[14.5px] text-slate-600">
-        [저장 및 요약]을 누르면 선택 문헌의 원문(오픈액세스)을 PC에 저장하고, [문헌검색기4MRR]와 같은 외부 AI가 전문(없으면 초록)에서
-        발생률·병태생리·인과성 근거를 추출해 초안을 만듭니다. <strong>외부로 전송되는 정보</strong>: 의심약물 성분명, 이상사례명,
+        [문헌 저장 및 요약]을 누르면 선택 문헌의 원문(오픈액세스)을 PC에 저장하고, [문헌검색기4MRR]와 같은 외부 AI가 전문(없으면 초록)에서
+        발생률·병태생리·인과성 근거를 추출해 초안을 만듭니다. <strong>외부로 전송되는 정보</strong>: 4단계 [문헌검색기4MRR]에서
+        실제 검색에 사용한 의심약물명·이상사례명(미검색 시 추출 의심약물 성분명·이상사례명으로 자동 대체),
         위 1번 인과성 등급·사유(날짜 자동 제외), 공개 문헌 텍스트. 피험자번호·기관·연구자·Case Narrative 등은 전송되지 않습니다.
         문헌에 없는 수치·기전은 &quot;미기재&quot;로 표시되며, [References]에는 선택 문헌만 기재됩니다.
       </p>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-indigo-200/80 bg-white/90 px-3.5 py-2 text-[13.5px] text-slate-700">
+        <span className="font-bold text-indigo-950">외부 AI 전송 기준 키워드:</span>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <strong>의심약물명</strong>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${
+              resolvedTerms.drugSource === 'step4_search'
+                ? 'bg-indigo-100 text-indigo-800'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {resolvedTerms.drugSource === 'step4_search' ? '4단계 검색어' : '추출값 대체'}
+          </span>
+          <span className="font-medium text-slate-900">
+            {resolvedTerms.drugTerms.length > 0 ? resolvedTerms.drugTerms.join(', ') : '미기재'}
+          </span>
+        </span>
+        <span className="text-slate-300">|</span>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <strong>이상사례명</strong>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${
+              resolvedTerms.aeSource === 'step4_search'
+                ? 'bg-indigo-100 text-indigo-800'
+                : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {resolvedTerms.aeSource === 'step4_search' ? '4단계 검색어' : '추출값 대체'}
+          </span>
+          <span className="font-medium text-slate-900">
+            {resolvedTerms.aeTerms.length > 0 ? resolvedTerms.aeTerms.join(', ') : '미기재'}
+          </span>
+        </span>
+      </div>
 
       {/* Pre-flight readiness checklist */}
       {missingPrereqs.length > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[14px] text-amber-950">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
           <div>
-            <span className="font-bold">[저장 및 요약] 사전 확인 필요:</span>{' '}
+            <span className="font-bold">[문헌 저장 및 요약] 사전 확인 필요:</span>{' '}
             <span>{missingPrereqs.join(' · ')}</span>
           </div>
         </div>
@@ -333,7 +381,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
             onClick={saveAndSummarize}
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-[15px] font-semibold text-white hover:bg-indigo-700 cursor-pointer"
           >
-            <Sparkles className="h-4 w-4" /> 저장 및 요약
+            <Sparkles className="h-4 w-4" /> 문헌 저장 및 요약
           </button>
         ) : (
           <button
@@ -350,7 +398,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
           disabled={saving || running}
           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-[15px] font-semibold text-white hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
         >
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} 저장
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} 작성내용 저장
         </button>
         {running && (
           <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-indigo-800">
@@ -420,7 +468,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
         value={ma.literature_survey_text || ''}
         readOnly={running}
         onChange={(e) => setText(e.target.value)}
-        placeholder="비워 두면 선택 문헌 요약(자동 bullet)이 MRR [문헌조사]에 들어갑니다. [저장 및 요약]으로 초안을 만들거나 직접 작성하세요."
+        placeholder="비워 두면 선택 문헌 요약(자동 bullet)이 MRR [문헌조사]에 들어갑니다. [문헌 저장 및 요약]으로 초안을 만들거나 직접 작성하세요."
         className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-[16px] leading-[1.7] text-slate-900"
       />
       {ma.literature_survey_model && (

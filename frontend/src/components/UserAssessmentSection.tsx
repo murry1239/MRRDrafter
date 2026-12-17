@@ -11,11 +11,13 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
+import type { LiteratureSearchTerms } from '../utils/literatureTerms';
 import { LiteratureSurveyPanel } from './LiteratureSurveyPanel';
 import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 
 interface Props {
   caseRecord: CaseRecord;
+  searchedLiteratureTerms?: LiteratureSearchTerms | null;
   validation: ExportValidationResult | null;
   systemStatus?: SystemStatus | null;
   dirty?: boolean;
@@ -39,6 +41,7 @@ const WHO_UMC_OPTIONS = [
 
 export const UserAssessmentSection: React.FC<Props> = ({
   caseRecord,
+  searchedLiteratureTerms,
   validation,
   systemStatus,
   dirty = false,
@@ -315,6 +318,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
       {/* 3. [문헌조사] 초안 (외부 AI, Zero-PII) — Case Narrative는 2단계 Narrative 탭에서만 작성 */}
       <LiteratureSurveyPanel
         caseRecord={caseRecord}
+        searchedLiteratureTerms={searchedLiteratureTerms}
         dirty={dirty}
         systemStatus={systemStatus}
         onChange={onChange}

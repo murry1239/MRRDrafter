@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+from typing import Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
 
 from app.schemas.case import CaseRecord
 from app.services import literature_analysis, reference_store
@@ -13,6 +15,13 @@ from app.storage.repository import CaseRepository
 
 router = APIRouter(prefix="/api/cases", tags=["references"])
 repo = CaseRepository()
+
+
+class LiteratureSummarizeRequest(BaseModel):
+    """5-3 [문헌조사 작성] 요청 본문: 4단계 문헌검색기4MRR에서 실제 검색에 사용한 약물명·이상사례명(선택)."""
+
+    drug_terms: Optional[list[str] | str] = None
+    ae_terms: Optional[list[str] | str] = None
 
 
 def _case(case_id: str) -> CaseRecord:
@@ -67,11 +76,16 @@ async def open_reference_file(case_id: str, number: int, kind: str = Query(defau
 
 
 @router.post("/{case_id}/literature-survey/summarize")
-async def summarize_literature(case_id: str) -> StreamingResponse:
+async def summarize_literature(
+    case_id: str,
+    payload: Optional[LiteratureSummarizeRequest] = Body(default=None),
+) -> StreamingResponse:
     """[저장 및 요약]: 선택 문헌 원문 저장 → 외부 AI([문헌검색기4MRR] 엔진)로 문헌별 분석 → [문헌조사] 초안 생성(NDJSON).
-    외부 AI에는 화이트리스트 필드(성분명·AE명·인과성 등급/사유·공개 문헌)만 전송된다."""
+    외부 AI에는 화이트리스트 필드(4단계 검색 의심약물명·이상사례명 우선/미검색 시 추출값·인과성 등급/사유·공개 문헌)만 전송된다."""
     case = _case(case_id)
-    missing = literature_analysis.readiness(case)
+    req_drug_terms = payload.drug_terms if payload is not None else None
+    req_ae_terms = payload.ae_terms if payload is not None else None
+    missing = literature_analysis.readiness(case, drug_terms=req_drug_terms, ae_terms=req_ae_terms)
     if missing:
         raise HTTPException(status_code=400, detail=" / ".join(missing))
     llm = get_llm_provider(allow_fallback_to_mock=True)
@@ -81,7 +95,9 @@ async def summarize_literature(case_id: str) -> StreamingResponse:
 
     async def gen():
         try:
-            async for ev in literature_analysis.stream_summary(case, ref_dir, llm):
+            async for ev in literature_analysis.stream_summary(
+                case, ref_dir, llm, drug_terms=req_drug_terms, ae_terms=req_ae_terms
+            ):
                 yield json.dumps(ev, ensure_ascii=False) + "\n"
                 if ev.get("stage") or ev.get("finished"):
                     repo.save(case)

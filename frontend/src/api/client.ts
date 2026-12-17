@@ -271,8 +271,15 @@ export const api = {
     return handleResponse<CaseRecord>(resp);
   },
 
-  async getLiteratureSurveyReadiness(caseId: string): Promise<{ ready: boolean; missing: string[] }> {
-    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/readiness`);
+  async getLiteratureSurveyReadiness(
+    caseId: string,
+    terms?: { drug_terms?: string[]; ae_terms?: string[] },
+  ): Promise<{ ready: boolean; missing: string[] }> {
+    const qs = new URLSearchParams();
+    if (terms?.drug_terms?.length) qs.set('drug_terms', terms.drug_terms.join(', '));
+    if (terms?.ae_terms?.length) qs.set('ae_terms', terms.ae_terms.join(', '));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const resp = await fetch(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}/literature-survey/readiness${suffix}`);
     return handleResponse(resp);
   },
 

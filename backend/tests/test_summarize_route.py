@@ -50,3 +50,45 @@ def test_blocked_identifier_returns_error_event_without_calling_llm(tmp_path, mo
     r = TestClient(app).post(f"/api/cases/{c.case_id}/literature-survey/summarize")
     evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
     assert "error" in evs[-1] and not llm.calls
+
+
+def test_summarize_route_uses_step4_payload_terms(tmp_path, monkeypatch):
+    llm = FakeLLM()
+    repo, c = _setup(tmp_path, monkeypatch, llm)
+    r = TestClient(app).post(
+        f"/api/cases/{c.case_id}/literature-survey/summarize",
+        json={"drug_terms": ["Atorvastatin", "Ezetimibe"], "ae_terms": ["Chest pain"]},
+    )
+    assert r.status_code == 200
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert evs[-1]["finished"] and len(llm.calls) == 1
+    sent = json.loads(llm.calls[0])
+    assert sent["drug_substances"] == ["Atorvastatin", "Ezetimibe"]
+    assert sent["adverse_events"] == ["Chest pain"]
+
+
+def test_summarize_route_falls_back_to_extracted_when_payload_empty(tmp_path, monkeypatch):
+    llm = FakeLLM()
+    repo, c = _setup(tmp_path, monkeypatch, llm)
+    r = TestClient(app).post(
+        f"/api/cases/{c.case_id}/literature-survey/summarize",
+        json={"drug_terms": [], "ae_terms": []},
+    )
+    assert r.status_code == 200
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert evs[-1]["finished"] and len(llm.calls) == 1
+    sent = json.loads(llm.calls[0])
+    assert sent["drug_substances"] == ["Drugsubstanol"]
+    assert sent["adverse_events"] == ["Hepatic enzyme increased"]
+
+
+def test_summarize_route_blocks_pii_in_step4_terms(tmp_path, monkeypatch):
+    llm = FakeLLM()
+    repo, c = _setup(tmp_path, monkeypatch, llm)
+    r = TestClient(app).post(
+        f"/api/cases/{c.case_id}/literature-survey/summarize",
+        json={"drug_terms": ["S03-006"], "ae_terms": ["Chest pain"]},
+    )
+    assert r.status_code == 200
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert "error" in evs[-1] and not llm.calls

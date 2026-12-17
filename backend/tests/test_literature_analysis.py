@@ -31,12 +31,14 @@ class FakeLLM:
 
     def __init__(self, result=None):
         self.calls = []
+        self.system_prompts = []
         self.result = result or {"relatedness": "연관 보고", "incidence": {"text": "2.5%", "location": "초록"},
                                  "mechanism": "", "causality_link": "시간적 연관성을 지지", "stance": "support"}
 
     async def generate_json(self, system, user, *, task_name="", context=None):
         from app.services.egress_guard import assert_llm_task_allowed
         assert_llm_task_allowed(task_name, "fake")
+        self.system_prompts.append(system)
         self.calls.append(user)
         return self.result
 
@@ -128,3 +130,83 @@ def test_selection_change_clears_stale_survey():
     assert c.medical_assessment.literature_survey_text == "초안"
     apply_selected_article_numbers(c, "")
     assert c.medical_assessment.literature_survey_text == ""
+
+
+def test_payload_prioritizes_step4_search_terms_over_extracted(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+    c.medical_assessment.pubmed.drug_terms = ["StoredStep4Drug"]
+    c.medical_assessment.pubmed.ae_terms = ["StoredStep4AE"]
+
+    # 1) 명시적 요청의 4단계 검색어가 저장된 검색어 및 추출값보다 최우선
+    payload, _, _ = la.build_payload(
+        c, art, tmp_path, drug_terms=["Atorvastatin", "Ezetimibe"], ae_terms=["Chest pain"]
+    )
+    assert payload["drug_substances"] == ["Atorvastatin", "Ezetimibe"]
+    assert payload["adverse_events"] == ["Chest pain"]
+    assert "Drugsubstanol" not in payload["drug_substances"]
+    assert "Hepatic enzyme increased" not in payload["adverse_events"]
+
+    # 2) 요청 검색어가 비어 있으면 저장된 4단계 검색어(pubmed.drug_terms / ae_terms) 사용
+    payload_stored, _, _ = la.build_payload(c, art, tmp_path, drug_terms=[], ae_terms=[])
+    assert payload_stored["drug_substances"] == ["StoredStep4Drug"]
+    assert payload_stored["adverse_events"] == ["StoredStep4AE"]
+
+
+def test_payload_falls_back_to_extracted_terms_when_step4_empty(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+
+    # 4단계 미검색 시 기존 추출값으로 fallback
+    payload, _, _ = la.build_payload(c, art, tmp_path, drug_terms=[], ae_terms=[])
+    assert payload["drug_substances"] == ["Drugsubstanol"]
+    assert payload["adverse_events"] == ["Hepatic enzyme increased"]
+
+    # 부분 fallback: 약물명만 4단계 검색어 제공, 이상사례명은 비어 있으면 이상사례명만 추출값 fallback
+    partial, _, _ = la.build_payload(c, art, tmp_path, drug_terms=["Nintedanib"], ae_terms=[])
+    assert partial["drug_substances"] == ["Nintedanib"]
+    assert partial["adverse_events"] == ["Hepatic enzyme increased"]
+
+
+def test_step4_terms_keep_zero_pii_and_date_masking(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+
+    # 4단계 검색어에 식별값 혼입 시 차단
+    with pytest.raises(la.PayloadPolicyError):
+        la.build_payload(c, art, tmp_path, drug_terms=["S03-006"], ae_terms=["Chest pain"])
+    with pytest.raises(la.PayloadPolicyError):
+        la.build_payload(c, art, tmp_path, drug_terms=["Atorvastatin"], ae_terms=["Seoul Test Hospital"])
+
+    # 인과성 사유 날짜 자동 제외 규칙 유지
+    c.medical_assessment.relatedness.rationale = "2026-05-21 투여 후 발생"
+    payload, _, notes = la.build_payload(
+        c, art, tmp_path, drug_terms=["Atorvastatin"], ae_terms=["Chest pain"]
+    )
+    assert payload["drug_substances"] == ["Atorvastatin"]
+    assert payload["adverse_events"] == ["Chest pain"]
+    assert "2026-05-21" not in payload["causality"]["rationale"] and notes
+
+
+@pytest.mark.asyncio
+async def test_stream_summary_sends_step4_terms_and_anchored_prompt(tmp_path):
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    art = c.medical_assessment.pubmed.articles[0]
+    art.fulltext_status = "abstract_only"
+    llm = FakeLLM()
+
+    events = [
+        e
+        async for e in la.stream_summary(
+            c, tmp_path, llm, drug_terms=["Atorvastatin"], ae_terms=["Chest pain"]
+        )
+    ]
+    assert events[-1]["finished"] and len(llm.calls) == 1
+    sent = json.loads(llm.calls[0])
+    assert sent["drug_substances"] == ["Atorvastatin"]
+    assert sent["adverse_events"] == ["Chest pain"]
+    assert "drug_substances" in llm.system_prompts[0] and "adverse_events" in llm.system_prompts[0]
