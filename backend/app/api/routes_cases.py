@@ -249,7 +249,7 @@ def _get_case_or_404(case_id: str) -> CaseRecord:
 
 @router.get("/{case_id}/narrative/readiness")
 async def narrative_readiness(case_id: str) -> dict:
-    """마지막 단계(Narrative) 진입 조건과 현재 작성 방식(사용/미사용)."""
+    """로컬 AI 서술문 생성 사전 조건(2단계 파싱 결과 존재 여부; 5단계 인과성 입력 불필요)과 현재 작성 방식(사용/미사용)."""
     case = _get_case_or_404(case_id)
     missing = narrative_missing(case)
     return {"ready": not missing, "missing": missing, "mode": case.narratives.narrative_mode,
@@ -273,7 +273,7 @@ async def stream_narrative(case_id: str, langs: str = Query(default="ko,en", des
         raise HTTPException(status_code=409, detail="'로컬 AI 미사용'이 선택되어 있습니다. 사용으로 바꾼 뒤 실행하세요.")
     missing = narrative_missing(case)
     if missing:
-        raise HTTPException(status_code=400, detail="아직 마지막 단계가 아닙니다: " + " / ".join(missing))
+        raise HTTPException(status_code=400, detail="로컬 AI 서술문 생성 사전 조건 미완료: " + " / ".join(missing))
     try:
         check_ollama_settings(get_settings())
     except LocalAIError as exc:

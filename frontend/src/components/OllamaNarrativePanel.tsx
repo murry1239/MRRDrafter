@@ -112,7 +112,7 @@ export const OllamaNarrativePanel: React.FC<OllamaNarrativePanelProps> = ({
       return;
     }
     if (!isReady) {
-      const msg = `아직 마지막 단계가 아닙니다: ${clientMissing.join(' / ')}`;
+      const msg = `로컬 AI 서술문 생성 사전 조건 미완료:${clientMissing.join(' / ')}`;
       setErrorMsg(msg);
       onToast('error', msg);
       return;
@@ -124,7 +124,7 @@ export const OllamaNarrativePanel: React.FC<OllamaNarrativePanelProps> = ({
     setStatusMsg('로컬 Ollama(127.0.0.1)로 서술문 생성 준비 중...');
 
     try {
-      // Persist any unsaved Step 1~6 edits (e.g. Causality/Expectedness just selected) before streaming
+      // Persist any unsaved Step 2 edits (e.g. reactions/drugs/investigator causality G.k.9.i.2.r.1~3) before streaming
       if (dirty && onSaveCaseIfDirty) {
         const saved = await onSaveCaseIfDirty();
         if (!saved) {
@@ -336,8 +336,10 @@ export const OllamaNarrativePanel: React.FC<OllamaNarrativePanelProps> = ({
 
       {/* Input-source notice (local AI only) */}
       <div className="rounded-lg border border-indigo-200 bg-white px-3.5 py-2.5 text-[14px] leading-relaxed text-indigo-950">
-        로컬 AI(Ollama, 127.0.0.1)는 <strong>2단계 로컬 파싱 결과 + 업로드한 원본 SAE 보고서</strong>만 근거로 Narrative를
-        작성합니다. 외부로 전송되지 않으며, 4단계 문헌 검색 결과와 5단계 외부 AI 문헌조사·평가 내용은 입력에 포함되지 않습니다.
+        <strong>5단계 [1. 인과성 평가] 입력 없이도</strong> 바로 생성할 수 있습니다. 로컬 AI(Ollama, 127.0.0.1)는{' '}
+        <strong>2단계 로컬 파싱 결과(조사자/연구자 인과관계 평가 · G.k.9.i.2.r.1~3 포함) + 업로드한 원본 SAE 보고서</strong>만
+        근거로 Narrative를 작성합니다. 외부로 전송되지 않으며, 4단계 문헌 검색 및 5단계 인과성·예측성 평가·외부 AI 문헌조사
+        내용은 입력에 사용하지 않습니다.
       </div>
 
       {/* Missing readiness prerequisites banner */}

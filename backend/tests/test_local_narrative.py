@@ -128,3 +128,71 @@ def test_stream_endpoint_blocked_until_ready():
 def test_reasoning_leak_pattern():
     assert ln._REASONING_START.match("Okay, let's see. The user wants")
     assert not ln._REASONING_START.match("환자는 2026-05-21 입원하였다.")
+
+
+# ---------------------------------------------------------------------------
+# Step 2 investigator causality (no Step 5-1 dependency)
+# ---------------------------------------------------------------------------
+def _legacy_case(matrix):
+    from app.schemas.e2b_r3 import DrugItem, ReactionItem
+
+    case = CaseRecord(case_id="t3", source_document=SourceDocumentMeta(filename="x.pdf", source_format="pdf"))
+    case.e2b.reactions = [ReactionItem(id="ae-1", e_i_1_1a_verbatim_term="Rash", term_en="Rash",
+                                       investigator_causality_who_umc="Probable",
+                                       investigator_causality_binary="Related")]
+    kw = {} if matrix is None else {"g_k_9_i_drug_reaction_matrix": matrix}
+    case.e2b.drugs = [DrugItem(id="drug-1", g_k_1_characterization="1", g_k_2_2_medicinal_product_name="SuspectX", **kw)]
+    return case
+
+
+def test_readiness_ready_without_step5_causality(monkeypatch):
+    case = _rich_case()
+    ma = case.medical_assessment
+    ma.relatedness.who_umc_category = None
+    ma.relatedness.rationale = ""
+    ma.expectedness.rationale = ""
+    assert readiness(case) == []
+
+    from app.api import routes_cases
+    monkeypatch.setattr(routes_cases.repo, "get", lambda cid: case)
+    res = TestClient(app).get(f"/api/cases/{case.case_id}/narrative/readiness")
+    assert res.status_code == 200 and res.json()["ready"] is True
+
+
+def test_build_input_falls_back_to_investigator_causality_for_legacy_case():
+    for matrix in (None, []):
+        text = build_input(_legacy_case(matrix))
+        assert "조사자(연구자) 인과관계 평가: Probable / Related" in text
+        assert "평가자(G.k.9.i.2.r.1) 연구자(Investigator)" in text and "평가결과(r.3) Probable / Related" in text
+    from app.schemas.e2b_r3 import DrugReactionAssessment
+    text = build_input(_legacy_case([DrugReactionAssessment(reaction_id="ae-1")]))
+    assert "평가결과(r.3) Probable / Related" in text
+
+
+def test_build_input_user_edited_g_k_9_takes_precedence():
+    from app.schemas.e2b_r3 import DrugReactionAssessment
+    m = DrugReactionAssessment(reaction_id="ae-1", source_of_assessment="EDITED-SRC",
+                               method_of_assessment="EDITED-METHOD", result_of_assessment="EDITED-RESULT")
+    text = build_input(_legacy_case([m]))
+    assert "EDITED-SRC" in text and "EDITED-METHOD" in text and "평가결과(r.3) EDITED-RESULT" in text
+    assert "평가결과(r.3) Probable / Related" not in text
+    # explicit clear ("") is respected: no fallback
+    cleared = DrugReactionAssessment(reaction_id="ae-1", result_of_assessment="")
+    assert "평가결과(r.3) Probable" not in build_input(_legacy_case([cleared]))
+
+
+def test_build_input_never_leaks_step5_relatedness_or_expectedness():
+    case = _legacy_case(None)
+    ma = case.medical_assessment
+    ma.relatedness.who_umc_category = "SENTINEL-UMC-CAT"
+    ma.relatedness.rationale = "SENTINEL-REL-RATIONALE"
+    ma.expectedness.rationale = "SENTINEL-EXP-RATIONALE"
+    for lang in ("ko", "en"):
+        text = build_input(case, lang)
+        for s in ("SENTINEL-UMC-CAT", "SENTINEL-REL-RATIONALE", "SENTINEL-EXP-RATIONALE"):
+            assert s not in text
+
+
+def test_system_prompts_direct_step2_investigator_causality():
+    assert "조사자/연구자 인과관계" in ln.SYSTEM_PROMPT_KO and "G.k.9.i.2.r.1~3" in ln.SYSTEM_PROMPT_KO
+    assert "investigator causality" in ln.SYSTEM_PROMPT_EN and "G.k.9.i.2.r.1-3" in ln.SYSTEM_PROMPT_EN

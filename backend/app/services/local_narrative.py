@@ -32,7 +32,7 @@ SYSTEM_PROMPT_KO = """당신은 제약회사 약물감시(PV) 의학 검토 보�
 [반드시 지킬 규칙]
 1. 두 입력(2단계 로컬 파싱 결과, 원본 SAE 보고서)에 없는 날짜, 수치, 용량, 약물명, 병력, 검사값, 병원명을 절대 만들지 마세요. 모르면 '확인되지 않음'이라고 쓰세요.
 2. 날짜와 숫자는 입력에 적힌 그대로 옮기세요. 계산하거나 바꾸지 마세요.
-3. 2단계 파싱 결과에 적힌 의심약물 인과관계 평가(평가자·평가방법·평가결과)를 그대로 서술하세요. 새로 판단하거나 바꾸지 마세요.
+3. 2단계 로컬 파싱 결과에 적힌 조사자/연구자 인과관계 평가(이상사례별 '조사자(연구자) 인과관계 평가' 및 의심약물 G.k.9.i.2.r.1~3의 평가자·평가방법·평가결과)를 그대로 서술하세요. 새로 판단하거나 바꾸거나 sponsor(회사) 인과관계를 만들어내지 마세요.
 4. 외부 문헌, 문헌조사, 추측성 주장은 절대 언급하지 마세요. 두 입력에 없는 내용은 쓰지 않습니다.
 5. 두 입력이 서로 다르면 2단계 로컬 파싱 결과(사용자 편집 반영)를 우선합니다.
 6. 구성: ① 시간순 경과 ② 검사·처치 ③ 회복 경과 ④ 의심약물 인과관계 평가. 간결한 문어체 4~6문단.
@@ -43,7 +43,7 @@ SYSTEM_PROMPT_EN = """You are a pharmacovigilance medical writing assistant. Usi
 RULES (must follow):
 1. Never invent any date, number, dose, drug, medical history, lab value or site name that is not in these two inputs. If unknown write "not available".
 2. Copy dates and numbers exactly as given. Do not calculate or change them.
-3. State the suspect-drug causality assessment (source, method, result) exactly as given in the STEP 2 data. Do not change or re-judge it.
+3. State the investigator causality assessment given in the STEP 2 data (per-event investigator causality and suspect-drug G.k.9.i.2.r.1-3: source, method, result) exactly as given. Do not change or re-judge it, and do not invent a sponsor/company causality.
 4. NEVER mention external literature, literature surveys, or speculative claims that are not present in those two inputs.
 5. If the two inputs differ, the STEP 2 LOCAL PARSED DATA (including user edits) takes precedence.
 6. Structure: (1) chronological course (2) tests and treatment (3) recovery course (4) suspect-drug causality assessment. 4-6 concise paragraphs.
@@ -97,7 +97,13 @@ def _source_text(case: CaseRecord) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", txt)).strip()
 
 
-MIN_SOURCE_CHARS = 600  # 원본 SAE 보고서 발췌에 최소한 보장하는 글자 수
+def _investigator_causality(r) -> str:
+    """2단계 반응 수준 조사자 인과관계(WHO-UMC / 이분형)를 한 줄로. 없으면 빈 문자열."""
+    parts = [(r.investigator_causality_who_umc or "").strip(), (r.investigator_causality_binary or "").strip()]
+    return " / ".join(p for p in parts if p)
+
+
+MIN_SOURCE_CHARS = 600 # 원본 SAE 보고서 발췌에 최소한 보장하는 글자 수
 
 
 def build_input(case: CaseRecord, lang: str = "ko") -> str:
@@ -126,6 +132,9 @@ def build_input(case: CaseRecord, lang: str = "ko") -> str:
         for t in (r.clinical_course_timeline or [])[:8]:
             if t and t.strip():
                 ae_lines.append(f"  · 경과: {t.strip()[:200]}")
+        inv = _investigator_causality(r)
+        if inv:
+            ae_lines.append(f"  · 조사자(연구자) 인과관계 평가: {inv}")
         if r.investigator_opinion and r.investigator_opinion.strip():
             ae_lines.append(f"  · 연구자 의견: {r.investigator_opinion.strip()[:300]}")
     drug_lines = []
@@ -135,7 +144,21 @@ def build_input(case: CaseRecord, lang: str = "ko") -> str:
             f"- 의심약물 {d.g_k_2_2_medicinal_product_name}" + (
                 f": {dos.dosage_text or ''} {dos.route or ''}, 투여 {_d(dos.start_date)}~{_d(dos.end_date)}" if dos else "")
             + f", 조치 코드 {d.g_k_8_action_taken or '미상'}")
-        for m in (d.g_k_9_i_drug_reaction_matrix if d.g_k_1_characterization == "1" else []):
+        if d.g_k_1_characterization != "1":
+            continue
+        matrix = d.g_k_9_i_drug_reaction_matrix or []
+        # 매트릭스가 비었거나 유일한 행이 미입력(None)이면 2단계 반응 수준 조사자 인과관계로 대체(명시적으로 ""로 지운 경우는 존중)
+        untouched = not matrix or (len(matrix) == 1 and matrix[0].result_of_assessment is None
+                                   and matrix[0].reporter_causality is None)
+        if untouched:
+            for r in e.reactions:
+                inv = _investigator_causality(r)
+                if inv:
+                    drug_lines.append(
+                        f"  · 인과관계 평가: 평가자(G.k.9.i.2.r.1) 연구자(Investigator), "
+                        f"평가방법(r.2) {((matrix[0].method_of_assessment if matrix else None) or '미기재').strip()}, 평가결과(r.3) {inv}")
+            continue
+        for m in matrix:
             res = (m.result_of_assessment or m.reporter_causality or "").strip()
             if res or m.method_of_assessment:
                 drug_lines.append(
