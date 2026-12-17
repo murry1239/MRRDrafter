@@ -1,2 +1,14 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Exclude internal dev/eval files from GitHub release & main.zip archives
+.agents/ export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+CLAUDE.md export-ignore
+Plan.md export-ignore
+eval_samples/ export-ignore
+scripts/eval_mrr_diff.py export-ignore
+backend/tests/ export-ignore
+backend/tools/ export-ignore
+backend/pyproject.toml export-ignore
