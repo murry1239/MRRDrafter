@@ -83,6 +83,9 @@ class StudyInfo(BaseModel):
     subject_id: Optional[str] = None
     subject_initials: Optional[str] = None
     principal_investigator: Optional[str] = None
+    investigational_product: Optional[str] = Field(
+        default=None, description="양식 A 섹션의 Investigational Product 표기(있을 때 MRR Header 제품명으로 우선 사용)"
+    )
     deidentify_pi_in_mrr: bool = False
 
 

@@ -397,6 +397,8 @@ def _check_seriousness_text(full_text: str, all_tables: list[list[list[str]]]) -
     any_box = r"[☐□○☑■✔✓●◉]"
 
     def matched(pattern: str) -> bool:
+        # 대안(|)이 포함된 패턴이 접두 체크 기호 조건을 우회하지 않도록 반드시 그룹으로 묶는다.
+        pattern = f"(?:{pattern})"
         # Strict inline match: checked symbol directly precedes this criterion with NO intervening box symbol
         if re.search(rf"{sym}\s*[^☐□○☑■✔✓●◉\n]{{0,12}}{pattern}", full_text):
             return True
@@ -430,7 +432,7 @@ def _check_seriousness_text(full_text: str, all_tables: list[list[list[str]]]) -
         hospitalization=matched(r"입원\s*또는\s*입원\s*기간"),
         disability=matched(r"지속적\s*또는\s*중대한\s*장애"),
         congenital_anomaly=matched(r"선천적\s*기형"),
-        other_medically_important=matched(r"의학적으로\s*중요한|약물\s*의존성"),
+        other_medically_important=matched(r"의학적으\s*로\s*중요한|약물\s*의존성"),
     )
 
 
@@ -580,6 +582,8 @@ def parse_cdms_9block_saer(
             protocol_no = m.group(1).strip()
 
     study_drug_header = _find_kv(kv, ["연구의약품", "시험약", "조사대상약물"])
+    inv_product_raw = _find_kv(kv, ["조사대상의약품", "연구대상의약품", "임상시험용의약품", "제품명"])
+    inv_product = re.sub(r"\s+", " ", inv_product_raw).strip() if inv_product_raw else None
     institution_raw = _find_kv(kv, ["기관명/No", "기관명", "실시기관명", "병원명"])
     if not institution_raw:
         m = re.search(r"(?:기관명(?:/No\.?)?|실시기관명)\s*[:：]\s*([^\n|]+)", full_text)
@@ -996,6 +1000,7 @@ def parse_cdms_9block_saer(
         study=StudyInfo(
             c_5_3_sponsor_study_number=protocol_no,
             c_5_4_study_type="3" if protocol_no else None,
+            investigational_product=inv_product or None,
             institution_name_no=institution_fmt,
             site_id=site_id,
             subject_id=subject_no,

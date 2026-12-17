@@ -201,8 +201,9 @@ def build_field_flags(
     return flags
 
 
-def _postprocess_extracted_e2b(e2b: E2BR3Data) -> MedicalAssessment:
-    if e2b.study.institution_name_no:
+def _postprocess_extracted_e2b(e2b: E2BR3Data, *, add_institution_hash: bool = True) -> MedicalAssessment:
+    # add_institution_hash=False: 원문 기관번호 표기('/01' vs '/#01')를 그대로 보존
+    if e2b.study.institution_name_no and add_institution_hash:
         e2b.study.institution_name_no = format_institution_with_hash(e2b.study.institution_name_no)
 
     if e2b.reporters:

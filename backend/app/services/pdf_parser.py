@@ -41,7 +41,23 @@ def repair_wrapped_cell(raw: object) -> str:
     if not s:
         return ""
     # Flatten internal newlines to single space
-    s = " ".join(part.strip() for part in s.splitlines() if part.strip())
+    # 좁은 열의 글자 단위 줄바꿈: 한글-한글 경계의 줄바꿈은 단어 중간이므로 공백 없이 잇는다.
+    joined = ""
+    for part in (x.strip() for x in s.splitlines()):
+        if not part:
+            continue
+        if joined and re.search(r"[가-힣]$", joined) and re.match(r"[가-힣]", part):
+            joined += part
+        elif (joined and re.search(r"(?<![\d-])\d{1,4}$", joined)
+              and re.match(r"(?:\d{1,3}(?:\.\d+)?\s*)?(?:mg|ml|mL|g|mcg|μg|IU|U|%)(?![A-Za-z])", part)):
+            joined += part  # 숫자 중간 줄바꿈('30'+'0mg')
+        elif joined and re.search(r"\d(?:mg|mcg|g|IU|U)?/$", joined, re.IGNORECASE) and re.match(r"\d", part):
+            joined += part  # '750mg/'+'150ml'
+        elif joined and re.search(r"\d(?:mg|mcg|g|IU|U)$", joined, re.IGNORECASE) and part.startswith("/"):
+            joined += part
+        else:
+            joined = f"{joined} {part}" if joined else part
+    s = joined
     # Repair wrapped dates like "202 6- 07- 29" or "2026- 01-14" or "2013- UK-UK"
     s = re.sub(r"(\d{2,3})\s+(\d{1,2})\s*-\s*(\d{2}|UK)\s*-\s*(\d{2}|UK)", r"\1\2-\3-\4", s, flags=re.IGNORECASE)
     s = re.sub(r"(\d{4})\s*-\s*(\d{2}|UK)\s*-\s*(\d{2}|UK)", r"\1-\2-\3", s, flags=re.IGNORECASE)

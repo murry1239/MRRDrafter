@@ -114,6 +114,8 @@ def _fmt_slash_date(val: str | None) -> str:
     digits = re.sub(r"\D", "", s)
     if len(digits) == 8 and "uk" not in s.lower():
         return f"{digits[:4]}/{digits[4:6]}/{digits[6:8]}"
+    if len(digits) == 6 and digits == s and 1 <= int(digits[4:6]) <= 12:
+        return f"{digits[:4]}/{digits[4:6]}/UK"
     return s.replace("-", "/")
 
 
@@ -124,6 +126,8 @@ def _fmt_dash_date(val: str | None) -> str:
     digits = re.sub(r"\D", "", s)
     if len(digits) == 8 and "uk" not in s.lower():
         return f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
+    if len(digits) == 6 and digits == s and 1 <= int(digits[4:6]) <= 12:
+        return f"{digits[:4]}-{digits[4:6]}-UK"
     return s.replace("/", "-")
 
 
@@ -261,9 +265,13 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
             else "□ Solicited    ■ Unsolicited / Spontaneous"
         )
         _set_cell_simple_text(ht.rows[0].cells[1], source_text)
+        # 양식 A 섹션의 Investigational Product 가 있으면 우선 사용(괄호 속 성분명은 제외)
+        inv_product = re.sub(r"\s*[(（][^)）]*[)）]\s*$", "", st.investigational_product or "").strip()
         _set_cell_simple_text(
             ht.rows[1].cells[1],
-            (primary_suspect.g_k_2_2_medicinal_product_name if primary_suspect else None) or "미기재",
+            inv_product
+            or (primary_suspect.g_k_2_2_medicinal_product_name if primary_suspect else None)
+            or "미기재",
         )
         _set_cell_simple_text(ht.rows[1].cells[3], st.institution_name_no or "미기재")
         _set_cell_simple_text(ht.rows[2].cells[1], st.c_5_3_sponsor_study_number or "N/A")
@@ -297,9 +305,12 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
         sr.management_no or sr.c_1_1_sender_case_id or case.case_id,
     )
 
-    subj_disp = pt.d_1_patient_id or (
-        f"{st.subject_id or '미기재'} / {st.subject_initials or '미기재'}"
-    )
+    if pt.d_1_patient_id and "/" not in pt.d_1_patient_id and st.subject_initials:
+        subj_disp = f"{pt.d_1_patient_id} / {st.subject_initials}"
+    else:
+        subj_disp = pt.d_1_patient_id or (
+            f"{st.subject_id or '미기재'} / {st.subject_initials or '미기재'}"
+        )
     _set_cell_simple_text(t0.rows[2].cells[2], subj_disp)
 
     ae_en = (
@@ -436,7 +447,11 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     ae_info_lines: list[tuple[str, bool]] = [
         (f"Initial 인지일(연구자/의뢰자): {inv_aw} / {spon_aw}", False),
         (f"이상사례명: {ae_en}", False),
-        (f"증상발현일: {_fmt_dash_date(rx.e_i_4_start_date if rx else None)}", False),
+        (
+            f"증상발현일: {_fmt_dash_date(rx.e_i_4_start_date if rx else None)}"
+            + (f", 증상종료일: {_fmt_dash_date(rx.e_i_5_end_date)}" if rx and rx.e_i_5_end_date else ""),
+            False,
+        ),
     ]
     for sd in suspect_drugs:
         dos = sd.g_k_4_r_dosage[0] if sd.g_k_4_r_dosage else None

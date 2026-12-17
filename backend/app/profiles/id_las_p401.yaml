@@ -21,6 +21,19 @@ kv:
   subject_no:   ["Subject No."]
   initials:     ["Subject Initials"]
 
+# 줄바꿈 때문에 중간에 공백이 끼는 코드형 값(공백 전부 제거, 행에 조각 셀이 여럿이면 가장 완전한 셀 선택)
+code_fields: [report_code]
+
+# 본문/표 어디에 있든 정규식으로 읽는 값(마지막 3개 캡처 그룹 = 연/월/일)
+patterns:
+  awareness_date: 'Awareness\s*Date\s*of\s*Investigator[^0-9]{0,40}(\d{4})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{1,2})'
+
+# Section K(1열 표가 쪽을 넘어 이어짐): 머리글 접두어로 구간 구분
+narrative:
+  start: ["K NARRATIVE"]
+  description: ["Description of Event"]
+  comments: ["Comments"]
+
 # 대상자 표(머리글 행 라벨 → 값 행 같은 열)
 subject_columns:
   sex: ["Sex"]
@@ -40,7 +53,7 @@ tables:
   lab:           ["Test Name", "Normal value range"]
   past_drug:     ["Drug Name (as reported)"]
   medical_hist:  ["Medical conditions"]
-  signature:     ["INVESTIGATOR"]
+  signature:     ["INVESTIGATOR", "SIGNATURE"]   # 이름 칸이 비었거나 NA 인 표는 건너뛰고 다음 서명 표 사용
 
 # 열 이름 별칭(머리글 + 하위 머리글을 합쳐 열 이름을 만든 뒤 매칭, 공백/대소문자 무시)
 columns:

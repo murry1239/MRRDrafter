@@ -161,6 +161,13 @@ def _extract_checkboxes(element: Any) -> list[bool]:
         el = chk if chk is not None else dft
         raw = el.get(f"{{{W_NS}}}val", "0") if el is not None else "0"
         vals.append(str(raw).strip().lower() in ("1", "true", "on", "yes"))
+    if not vals:
+        text = "".join(t.text or "" for t in element.findall(f".//{{{W_NS}}}t"))
+        for ch in text:
+            if ch in ("☒", "☑", "■", "◼"):
+                vals.append(True)
+            elif ch in ("☐", "□", "◻"):
+                vals.append(False)
     return vals
 
 
@@ -204,6 +211,17 @@ def _unique_row_cells_text(row: Any) -> list[str]:
         if not out or out[-1] != txt:
             out.append(txt)
     return out
+
+
+def _row_value_after_label(row: Any, label_kw: str) -> str:
+    uniq_cells = []
+    for cell in row.cells:
+        if not uniq_cells or cell._tc is not uniq_cells[-1]._tc:
+            uniq_cells.append(cell)
+    for idx, cell in enumerate(uniq_cells):
+        if label_kw.lower() in _norm_ws(cell.text).lower() and idx + 1 < len(uniq_cells):
+            return _norm_ws(uniq_cells[idx + 1].text)
+    return _norm_ws(uniq_cells[-1].text) if uniq_cells else ""
 
 
 def _greedy_line_f1(exp_lines: list[str], act_lines: list[str], *, threshold: float = 0.0) -> tuple[float, list[tuple[str, str, float]]]:
@@ -261,9 +279,9 @@ def _eval_header(exp_doc: Any, act_doc: Any) -> tuple[float, list[FieldCheck]]:
 
     def _source_mode(txt: str) -> str:
         t = _norm_ws(txt)
-        if re.search(r"■\s*Solicited", t, re.IGNORECASE):
+        if re.search(r"[■◼▪☒☑]\s*Solicited", t, re.IGNORECASE):
             return "solicited"
-        if re.search(r"■\s*Unsolicited", t, re.IGNORECASE):
+        if re.search(r"[■◼▪☒☑]\s*Unsolicited", t, re.IGNORECASE):
             return "unsolicited"
         return t
 
@@ -311,7 +329,7 @@ def _eval_section_a_meta(exp_doc: Any, act_doc: Any) -> tuple[float, list[FieldC
     sc, note = _score_text_field(e_aw, a_aw)
     checks.append(FieldCheck("section_a_meta", "Awareness Date", sc, e_aw, a_aw, "cdms_parser.py / pv08b_renderer.py", note))
 
-    e_mgmt, a_mgmt = _norm_ws(e_r1.cells[7].text), _norm_ws(a_r1.cells[7].text)
+    e_mgmt, a_mgmt = _row_value_after_label(e_r1, "Management No"), _row_value_after_label(a_r1, "Management No")
     sc, note = _score_text_field(e_mgmt, a_mgmt, allow_angle_placeholder=True)
     checks.append(FieldCheck("section_a_meta", "Management No.", sc, e_mgmt, a_mgmt, "cdms_parser.py / pv08b_renderer.py", note))
 
