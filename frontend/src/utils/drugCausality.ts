@@ -72,7 +72,7 @@ export function ensureSuspectAssessment(drug: DrugItem, c: CaseLike): DrugItem {
     ...existing,
     source_of_assessment: existing.source_of_assessment || DEFAULT_SOURCE_OF_ASSESSMENT,
     result_of_assessment: hasResult ? existing.result_of_assessment ?? existing.reporter_causality : parsed || null,
-    reporter_causality: hasResult ? existing.reporter_causality ?? existing.result_of_assessment : parsed || null,
+    reporter_causality: hasResult ? existing.reporter_causality ?? existing.result_of_assessment ?? null : parsed || null,
   };
   return { ...drug, g_k_9_i_drug_reaction_matrix: [filled, ...drug.g_k_9_i_drug_reaction_matrix.slice(1)] };
 }
