@@ -59,6 +59,10 @@ def get_default_mrr_template_path() -> Path:
     return get_backend_root() / "app" / "exporters" / "mrr" / "templates" / "mrr_v0_1_default.docx"
 
 
+def get_app_icon_path() -> Path:
+    return get_backend_root() / "assets" / "mrrdrafter.ico"
+
+
 def get_env_file_path() -> Path:
     return get_external_root() / ".env"
 

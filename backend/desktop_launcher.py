@@ -26,6 +26,7 @@ if not getattr(sys, "frozen", False) and str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 from app.runtime_paths import (  # noqa: E402
+    get_app_icon_path,
     get_bundle_root,
     get_env_file_path,
     get_external_root,
@@ -363,7 +364,16 @@ def main() -> int:
                     win.load_html(ERROR_HTML_TEMPLATE.format(log_path=str(log_path)))
 
         gui = "edgechromium" if sys.platform == "win32" else None
-        webview.start(on_webview_ready, window, gui=gui)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MRRDrafter.Desktop.0.2")
+            except Exception:
+                pass
+        icon_path = get_app_icon_path()
+        icon_arg = str(icon_path) if icon_path.is_file() else None
+        webview.start(on_webview_ready, window, gui=gui, icon=icon_arg)
         return 0
     except Exception:
         logger.exception("desktop launcher failed")

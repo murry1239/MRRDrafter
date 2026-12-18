@@ -375,9 +375,11 @@ export default function App() {
         <div className="mx-auto max-w-[1600px] px-5 py-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-[15px] font-extrabold text-white">
-                MR
-              </div>
+              <img
+                src="/favicon.png"
+                alt="MRRDrafter"
+                className="h-10 w-10 shrink-0 rounded-xl object-contain"
+              />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[19px] font-extrabold text-slate-900 leading-tight">
