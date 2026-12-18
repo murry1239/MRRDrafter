@@ -17,6 +17,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { handleDownloadClick } from '../utils/download';
 import { ReferenceFilesPanel } from './ReferenceFilesPanel';
 import type { CaseRecord, LiteratureSearchSource, SystemStatus } from '../types/case';
 import {
@@ -718,6 +719,7 @@ export const Literature4MRRSection: React.FC<Props> = ({
             </div>
             <a
               href={api.literatureExcelUrl(caseRecord.case_id)}
+              onClick={(e) => handleDownloadClick(e, api.literatureExcelUrl(caseRecord.case_id), onToast)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-[14px] font-bold text-white shadow-xs hover:bg-emerald-800"
             >
               <FileSpreadsheet className="h-4 w-4" />

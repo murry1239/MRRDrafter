@@ -59,3 +59,8 @@ eval_samples/case_03/*
 !eval_samples/case_03/.gitkeep
 ~$*.docx
 ~$*.xlsx
+
+# PyInstaller outputs
+build/
+dist/
+dist_exe/

@@ -242,12 +242,11 @@ class ConsensusKeyUpdateRequest(BaseModel):
 async def update_consensus_api_key(payload: ConsensusKeyUpdateRequest) -> dict:
     """Persist or clear CONSENSUS_API_KEY in local project-root .env (never echoes raw secret)."""
     import os
-    from pathlib import Path
     from dotenv import set_key, unset_key
+    from app.runtime_paths import get_env_file_path
     from app.api.routes_pubmed import _resolve_consensus_api_key
 
-    repo_root = Path(__file__).resolve().parents[3]
-    env_path = repo_root / ".env"
+    env_path = get_env_file_path()
 
     if payload.clear:
         if env_path.exists():

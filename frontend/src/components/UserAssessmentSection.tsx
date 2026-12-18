@@ -10,6 +10,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { handleDownloadClick } from '../utils/download';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
 import type { LiteratureSearchTerms } from '../utils/literatureTerms';
 import { LiteratureSurveyPanel } from './LiteratureSurveyPanel';
@@ -390,6 +391,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4">
           <a
             href={api.caseJsonUrl(caseRecord.case_id)}
+            onClick={(e) => handleDownloadClick(e, api.caseJsonUrl(caseRecord.case_id), onToast)}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[15.5px] font-bold text-slate-800 hover:bg-slate-50"
           >
             <Braces className="h-5 w-5 text-slate-600" />
@@ -398,6 +400,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
 
           <a
             href={api.e2bXmlUrl(caseRecord.case_id)}
+            onClick={(e) => handleDownloadClick(e, api.e2bXmlUrl(caseRecord.case_id), onToast)}
             className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-[15.5px] font-bold text-white hover:bg-blue-800"
           >
             <FileCode2 className="h-5 w-5" />
@@ -411,6 +414,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
 
           <a
             href={api.mrrDocxUrl(caseRecord.case_id)}
+            onClick={(e) => handleDownloadClick(e, api.mrrDocxUrl(caseRecord.case_id), onToast)}
             className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-[15.5px] font-bold text-white hover:bg-slate-800"
           >
             <FileText className="h-5 w-5" />
@@ -420,6 +424,7 @@ export const UserAssessmentSection: React.FC<Props> = ({
           {ma.pubmed.articles.length > 0 && (
             <a
               href={api.literatureExcelUrl(caseRecord.case_id)}
+              onClick={(e) => handleDownloadClick(e, api.literatureExcelUrl(caseRecord.case_id), onToast)}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-[15.5px] font-bold text-white hover:bg-emerald-800"
             >
               <FileSpreadsheet className="h-5 w-5" />

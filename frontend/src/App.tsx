@@ -27,6 +27,7 @@ import {
   Minimize2,
 } from 'lucide-react';
 import { api } from './api/client';
+import { handleDownloadClick } from './utils/download';
 import type { CaseRecord, ExportValidationResult, SystemStatus } from './types/case';
 import { IcsrValidityBanner } from './components/IcsrValidityBanner';
 import { SourceTextDrawer } from './components/SourceTextDrawer';
@@ -729,6 +730,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <a
                     href={api.caseJsonUrl(activeCase.case_id)}
+                    onClick={(e) => handleDownloadClick(e, api.caseJsonUrl(activeCase.case_id), showToast)}
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[15px] font-semibold text-slate-800 hover:bg-slate-50"
                   >
                     <Braces className="h-4 w-4 text-slate-600" />
@@ -960,6 +962,7 @@ export default function App() {
                   </button>
                   <a
                     href={api.e2bXmlUrl(activeCase.case_id)}
+                    onClick={(e) => handleDownloadClick(e, api.e2bXmlUrl(activeCase.case_id), showToast)}
                     className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-[15.5px] font-bold text-white hover:bg-blue-800"
                   >
                     <FileCode2 className="h-5 w-5" />

@@ -66,10 +66,9 @@ async def list_cases() -> list[CaseRecord]:
 
 
 def _load_test_mode_pdf() -> tuple[str, bytes]:
-    from pathlib import Path
+    from app.runtime_paths import get_templates_dir
 
-    repo_root = Path(__file__).resolve().parents[3]
-    samples_dir = repo_root / "templates" / "sae_samples"
+    samples_dir = get_templates_dir() / "sae_samples"
     if samples_dir.exists():
         pdfs = sorted(samples_dir.glob("*.pdf"))
         if pdfs:

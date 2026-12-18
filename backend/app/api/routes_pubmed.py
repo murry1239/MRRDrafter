@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.runtime_paths import get_env_search_paths
 from app.schemas.assessment import PubMedSearchResult
 from app.schemas.case import CaseRecord
 from app.services.lit_search_4mrr import (
@@ -68,8 +69,7 @@ def _resolve_consensus_api_key() -> str:
     if cfg.consensus_api_key.strip():
         return cfg.consensus_api_key.strip()
     # Also check project-root / backend .env directly so edits take effect immediately
-    repo_root = Path(__file__).resolve().parents[3]
-    for env_path in (repo_root / ".env", repo_root / "backend" / ".env"):
+    for env_path in get_env_search_paths():
         if env_path.exists():
             vals = dotenv_values(env_path)
             key = str(vals.get("CONSENSUS_API_KEY") or "").strip()

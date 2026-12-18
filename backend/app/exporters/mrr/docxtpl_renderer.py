@@ -19,9 +19,9 @@ class DocxTplMRRRenderer(AbstractMRRRenderer):
         if template_path is not None:
             self.template_path = template_path
         else:
-            custom = get_settings().custom_mrr_template_path.strip()
-            if custom and Path(custom).exists():
-                self.template_path = Path(custom)
+            custom = get_settings().resolved_custom_mrr_template_path
+            if custom is not None and custom.exists():
+                self.template_path = custom
             else:
                 self.template_path = ensure_default_mrr_template()
 

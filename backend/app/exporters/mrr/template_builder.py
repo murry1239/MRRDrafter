@@ -15,8 +15,10 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Inches, Pt, RGBColor
 
+from app.runtime_paths import get_default_mrr_template_path
 
-DEFAULT_TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "mrr_v0_1_default.docx"
+
+DEFAULT_TEMPLATE_PATH = get_default_mrr_template_path()
 
 
 def _set_cell_shading(cell, hex_color: str) -> None:

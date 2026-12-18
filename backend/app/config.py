@@ -7,6 +7,14 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.runtime_paths import (
+    get_backend_root,
+    get_env_search_paths,
+    get_external_root,
+    is_frozen,
+    resolve_external_path,
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -64,7 +72,10 @@ class Settings(BaseSettings):
     def resolved_data_dir(self) -> Path:
         path = Path(self.data_dir)
         if not path.is_absolute():
-            path = Path(__file__).resolve().parent.parent / path
+            if is_frozen():
+                path = get_external_root() / path  # <exe_dir>/data (never inside _MEIPASS)
+            else:
+                path = get_backend_root() / path
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -74,16 +85,26 @@ class Settings(BaseSettings):
         p = Path(raw)
         if p.is_absolute():
             return p
+        if is_frozen():
+            # <exe_dir>/data/meddra.db (external, user-supplied; never bundled)
+            return get_external_root() / p
         # Resolve relative to project root (<MRRDrafter>/data/meddra.db)
-        project_root = Path(__file__).resolve().parents[2]
-        primary = project_root / p
+        primary = get_external_root() / p
         if primary.exists():
             return primary
         # Graceful fallback if user copied meddra.db into backend/data/meddra.db
-        backend_alt = Path(__file__).resolve().parent.parent / p
+        backend_alt = get_backend_root() / p
         if backend_alt.exists():
             return backend_alt
         return primary
+
+    @property
+    def resolved_custom_mrr_template_path(self) -> Path | None:
+        """Custom MRR template path (relative paths resolve beside the .exe / repo root)."""
+        raw = (self.custom_mrr_template_path or "").strip()
+        if not raw:
+            return None
+        return resolve_external_path(raw)
 
     def has_active_llm_key(self) -> bool:
         if self.llm_provider == "gemini":
@@ -97,4 +118,4 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    return Settings(_env_file=tuple(str(p) for p in get_env_search_paths()))

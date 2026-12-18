@@ -16,9 +16,10 @@ from typing import Any
 import yaml
 
 from app.schemas.case import CoverageItem, ExtractedPage, ParseReport
+from app.runtime_paths import get_profiles_dir
 from app.schemas.e2b_r3 import E2BR3Data
 
-PROFILES_DIR = Path(__file__).resolve().parent.parent / "profiles"
+PROFILES_DIR = get_profiles_dir()
 
 
 class UnsupportedLayoutError(ValueError):

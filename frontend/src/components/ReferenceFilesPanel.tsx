@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Download, FileText, Loader2, Paperclip, FolderDown } from 'lucide-react';
 import { api } from '../api/client';
+import { handleDownloadClick } from '../utils/download';
 import type { CaseRecord } from '../types/case';
 
 interface Props {
@@ -92,12 +93,14 @@ export const ReferenceFilesPanel: React.FC<Props> = ({
               )}
               {(a.fulltext_files || []).some((f) => f.endsWith('.pdf')) && (
                 <a href={api.referenceFileUrl(caseRecord.case_id, no, 'pdf')} target="_blank" rel="noreferrer"
+                  onClick={(e) => handleDownloadClick(e, api.referenceFileUrl(caseRecord.case_id, no, 'pdf'), onToast)}
                   className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-[13px] font-semibold text-slate-800 hover:bg-slate-200">
                   <Download className="h-3.5 w-3.5" /> 원문 열기/다운로드
                 </a>
               )}
               {(a.fulltext_files || []).some((f) => f.endsWith('.xml')) && (
                 <a href={api.referenceFileUrl(caseRecord.case_id, no, 'xml')} target="_blank" rel="noreferrer"
+                  onClick={(e) => handleDownloadClick(e, api.referenceFileUrl(caseRecord.case_id, no, 'xml'), onToast)}
                   className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-[13px] font-semibold text-slate-800 hover:bg-slate-200">
                   <FileText className="h-3.5 w-3.5" /> XML
                 </a>

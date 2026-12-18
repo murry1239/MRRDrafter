@@ -17,9 +17,10 @@ from app.api.routes_pubmed import router as pubmed_router
 from app.api.routes_references import router as references_router
 from app.api.routes_settings import router as settings_router
 from app.config import get_settings
+from app.runtime_paths import get_static_dir
 
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+STATIC_DIR = get_static_dir()
 
 
 def create_app() -> FastAPI:
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list + ["http://localhost:8000", "http://127.0.0.1:8000"],
+        allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

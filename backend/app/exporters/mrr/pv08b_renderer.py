@@ -25,6 +25,7 @@ from docx.shared import Pt
 from lxml import etree
 
 from app.config import get_settings
+from app.runtime_paths import get_external_root, get_templates_dir
 from app.exporters.mrr.docxtpl_renderer import DocxTplMRRRenderer
 from app.exporters.mrr.view_model import build_mrr_view_model
 from app.schemas.case import CaseRecord
@@ -60,16 +61,17 @@ CAUSALITY_KO_LABELS = {
 def find_pv08b_base_template() -> Optional[Path]:
     """Locate the official PV08B-V03 base template .docx file."""
     cfg = get_settings()
-    custom = cfg.custom_mrr_template_path.strip()
-    if custom and Path(custom).exists():
-        return Path(custom)
+    custom = cfg.resolved_custom_mrr_template_path
+    if custom is not None and custom.exists():
+        return custom
 
-    repo_root = Path(__file__).resolve().parents[4]
-    mrr_dir = repo_root / "templates" / "mrr"
-    if mrr_dir.exists():
-        candidates = sorted(mrr_dir.glob("*.docx"))
-        if candidates:
-            return candidates[0]
+    # External override beside the .exe (frozen) / repo root (dev) first, then the bundled copy.
+    for base in (get_external_root() / "templates", get_templates_dir()):
+        mrr_dir = base / "mrr"
+        if mrr_dir.exists():
+            candidates = sorted(mrr_dir.glob("*.docx"))
+            if candidates:
+                return candidates[0]
     return None
 
 
