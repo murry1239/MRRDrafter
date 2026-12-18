@@ -206,15 +206,21 @@ def _normalize_dialog_result(result: Any) -> Optional[str]:
 
 
 class DesktopBridge:
-    """Exposed to JavaScript via pywebview ``js_api``."""
+    """Exposed to JavaScript via pywebview ``js_api``.
+
+    IMPORTANT: pywebview recursively introspects every non-underscore attribute on
+    ``js_api`` to expose nested objects to JS. Keep ALL internal state (especially
+    ``_window``!) prefixed with ``_`` so pywebview never walks into the native
+    WinForms/WebView2 object graph (which causes infinite recursion and UI freeze).
+    """
 
     def __init__(self, port: int, host: str = HOST) -> None:
-        self.port = port
-        self.host = host
-        self.window: Any = None
+        self._port = port
+        self._host = host
+        self._window: Any = None
 
     def _resolve_url(self, url: str) -> Optional[str]:
-        base = f"http://{self.host}:{self.port}"
+        base = f"http://{self._host}:{self._port}"
         if not isinstance(url, str) or not url:
             return None
         if url.startswith("/") and not url.startswith("//"):
@@ -222,8 +228,8 @@ class DesktopBridge:
         parsed = urlparse(url)
         if (
             parsed.scheme == "http"
-            and parsed.hostname == self.host
-            and parsed.port == self.port
+            and parsed.hostname == self._host
+            and parsed.port == self._port
             and not parsed.username
         ):
             return url
@@ -243,7 +249,7 @@ class DesktopBridge:
                 or _safe_filename(unquote(Path(urlparse(full_url).path).name))
                 or "download"
             )
-            if self.window is None:
+            if self._window is None:
                 return {"ok": False, "error": "앱 창이 준비되지 않았습니다."}
             import webview  # lazy: GUI dependency only needed at runtime
 
@@ -253,7 +259,7 @@ class DesktopBridge:
                 getattr(webview, "SAVE_DIALOG", 20),
             )
             chosen = _normalize_dialog_result(
-                self.window.create_file_dialog(
+                self._window.create_file_dialog(
                     save_type, save_filename=filename, file_types=file_types_for(filename)
                 )
             )
@@ -304,16 +310,12 @@ def main() -> int:
     port = find_free_port(PREFERRED_PORT, HOST)
     log_startup_environment(port)
 
-    server = None
-    thread = None
+    state: dict[str, Any] = {"server": None, "thread": None, "closing": False}
     try:
         import webview
 
         if not is_frozen():
             os.chdir(_THIS_DIR)
-        from app.main import app as fastapi_app  # direct object: no dynamic string import
-
-        server, thread = start_server(fastapi_app, port)
 
         bridge = DesktopBridge(port)
         window = webview.create_window(
@@ -324,20 +326,41 @@ def main() -> int:
             height=880,
             min_size=(1024, 700),
         )
-        bridge.window = window
+        bridge._window = window
 
         def on_closed() -> None:
-            if server is not None:
-                server.should_exit = True
+            state["closing"] = True
+            srv = state.get("server")
+            if srv is not None:
+                srv.should_exit = True
 
         window.events.closed += on_closed
 
         def on_webview_ready(win: Any) -> None:
-            if wait_for_health(port, 20.0):
-                win.load_url(f"http://{HOST}:{port}")
-            else:
-                logger.error("server health check timed out")
-                win.load_html(ERROR_HTML_TEMPLATE.format(log_path=str(log_path)))
+            try:
+                # Import FastAPI app & start Uvicorn in background thread so the
+                # loading window appears immediately instead of stalling 4-5s.
+                from app.main import app as fastapi_app  # direct object: no dynamic string import
+
+                if state["closing"]:
+                    return
+                server, thread = start_server(fastapi_app, port)
+                state["server"] = server
+                state["thread"] = thread
+                if state["closing"]:
+                    server.should_exit = True
+                    return
+                if wait_for_health(port, 25.0):
+                    if not state["closing"]:
+                        win.load_url(f"http://{HOST}:{port}")
+                else:
+                    logger.error("server health check timed out")
+                    if not state["closing"]:
+                        win.load_html(ERROR_HTML_TEMPLATE.format(log_path=str(log_path)))
+            except Exception:
+                logger.exception("background startup failed")
+                if not state["closing"]:
+                    win.load_html(ERROR_HTML_TEMPLATE.format(log_path=str(log_path)))
 
         gui = "edgechromium" if sys.platform == "win32" else None
         webview.start(on_webview_ready, window, gui=gui)
@@ -346,12 +369,19 @@ def main() -> int:
         logger.exception("desktop launcher failed")
         return 1
     finally:
-        if server is not None:
-            server.should_exit = True
-        if thread is not None:
-            thread.join(timeout=5)
+        srv = state.get("server")
+        thr = state.get("thread")
+        if srv is not None:
+            srv.should_exit = True
+        if thr is not None:
+            thr.join(timeout=5)
         logging.shutdown()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    # On Windows, pythonnet / WebView2 COM threads can keep interpreter teardown
+    # hanging after Uvicorn & logging have already shut down cleanly.
+    if is_frozen():
+        os._exit(rc)
+    sys.exit(rc)

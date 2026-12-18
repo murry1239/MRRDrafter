@@ -86,8 +86,14 @@ class Settings(BaseSettings):
         if p.is_absolute():
             return p
         if is_frozen():
-            # <exe_dir>/data/meddra.db (external, user-supplied; never bundled)
-            return get_external_root() / p
+            # Primary: <exe_dir>/data/meddra.db; fallback: <exe_dir>/meddra.db (beside MRRDrafter.exe)
+            primary = get_external_root() / p
+            if primary.exists():
+                return primary
+            sibling = get_external_root() / p.name
+            if sibling.exists():
+                return sibling
+            return primary
         # Resolve relative to project root (<MRRDrafter>/data/meddra.db)
         primary = get_external_root() / p
         if primary.exists():

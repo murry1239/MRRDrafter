@@ -179,7 +179,7 @@ class _FakeWindow:
 
 def test_bridge_rejects_external_urls():
     b = dl.DesktopBridge(8123)
-    b.window = _FakeWindow(None)
+    b._window = _FakeWindow(None)
     for bad in (
         "http://evil.example.com/api/x",
         "http://127.0.0.1:9999/api/x",
@@ -191,7 +191,34 @@ def test_bridge_rejects_external_urls():
     ):
         res = b.save_download(bad)
         assert res["ok"] is False and "error" in res, bad
-    assert b.window.calls == []
+    assert b._window.calls == []
+
+
+def test_bridge_exposes_only_save_download_to_pywebview():
+    """pywebview recursively introspects every non-underscore attribute on js_api.
+    Exposing window/native objects causes infinite recursion & UI freeze."""
+    b = dl.DesktopBridge(8123)
+    b._window = _FakeWindow(None)
+    public_attrs = [name for name in dir(b) if not name.startswith("_")]
+    assert public_attrs == ["save_download"]
+
+
+def test_frozen_meddra_db_accepts_exe_sibling_fallback(frozen):
+    _, exe_dir = frozen
+    from app.config import Settings
+
+    s = Settings(_env_file=None)
+    # Default when neither exists -> <exe_dir>/data/meddra.db
+    assert s.resolved_meddra_db_path == exe_dir / "data" / "meddra.db"
+    # Fallback when user places meddra.db directly beside MRRDrafter.exe
+    sibling = exe_dir / "meddra.db"
+    sibling.write_bytes(b"sqlite")
+    assert s.resolved_meddra_db_path == sibling
+    # Primary <exe_dir>/data/meddra.db wins when both exist
+    primary = exe_dir / "data" / "meddra.db"
+    primary.parent.mkdir(parents=True, exist_ok=True)
+    primary.write_bytes(b"sqlite")
+    assert s.resolved_meddra_db_path == primary
 
 
 def test_bridge_saves_to_dialog_destination(tmp_path, monkeypatch):
@@ -205,18 +232,18 @@ def test_bridge_saves_to_dialog_destination(tmp_path, monkeypatch):
     monkeypatch.setattr(dl.urllib.request, "urlopen", fake_urlopen)
     dest = tmp_path / "out.xml"
     b = dl.DesktopBridge(8123)
-    b.window = _FakeWindow((str(dest),))  # tuple shape
+    b._window = _FakeWindow((str(dest),))  # tuple shape
     res = b.save_download("/api/cases/X/export/e2b-xml", "fallback.xml")
     assert seen["url"] == "http://127.0.0.1:8123/api/cases/X/export/e2b-xml"
     assert res == {"ok": True, "saved_path": str(dest), "filename": "out.xml"}
     assert dest.read_bytes() == b"PAYLOAD"
-    dialog_type, kw = b.window.calls[0]
+    dialog_type, kw = b._window.calls[0]
     assert dialog_type == 20
     assert kw["save_filename"] == "가.xml"
 
     # absolute loopback URL with the right port + plain string result
     dest2 = tmp_path / "o2.docx"
-    b.window = _FakeWindow(str(dest2))
+    b._window = _FakeWindow(str(dest2))
     assert b.save_download("http://127.0.0.1:8123/api/x", "n.docx")["ok"] is True
     assert dest2.read_bytes() == b"PAYLOAD"
 
@@ -225,7 +252,7 @@ def test_bridge_cancelled(monkeypatch):
     _install_fake_webview(monkeypatch)
     monkeypatch.setattr(dl.urllib.request, "urlopen", lambda url, timeout=0: _FakeResp(b"x", None))
     b = dl.DesktopBridge(8123)
-    b.window = _FakeWindow(None)
+    b._window = _FakeWindow(None)
     assert b.save_download("/api/x", "a.pdf") == {"ok": False, "cancelled": True}
 
 
