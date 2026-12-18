@@ -7,10 +7,14 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote
 
 import httpx
@@ -23,6 +27,9 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 EPMC_PDF = "https://europepmc.org/backend/ptpmcrender.fcgi"
 UNPAYWALL = "https://api.unpaywall.org/v2"
 MAX_BYTES = 30 * 1024 * 1024
+FETCH_TIMEOUT = httpx.Timeout(connect=5.0, read=12.0, write=10.0, pool=5.0)
+FETCH_HEADERS = {"User-Agent": "MRRDrafter/0.2"}
+_log = logging.getLogger("mrrdrafter.literature")
 STATUS_ABSTRACT_ONLY = "초록만 사용 (유료/비공개)"
 
 EXCERPT_MIN, EXCERPT_MAX = 2500, 3500
@@ -61,11 +68,17 @@ async def _get(client: httpx.AsyncClient, url: str, **kw) -> httpx.Response | No
     return r
 
 
+def _new_client() -> httpx.AsyncClient:
+    """엄격한 타임아웃(connect 5s/read 12s)·무재시도 클라이언트(느린 유료 출판사 서버에서 지연 방지)."""
+    return httpx.AsyncClient(timeout=FETCH_TIMEOUT, follow_redirects=True, transport=httpx.AsyncHTTPTransport(retries=0),
+                             headers=FETCH_HEADERS)
+
+
 async def fetch_fulltext(art: PubMedArticle, ref_dir: Path, client: httpx.AsyncClient | None = None) -> PubMedArticle:
     """PMC → Unpaywall 순으로 오픈액세스 원문을 시도. 결과는 art.fulltext_* 에 기록(예외 없이 폴백)."""
     ref_dir.mkdir(parents=True, exist_ok=True)
     own = client is None
-    client = client or httpx.AsyncClient(timeout=40.0, follow_redirects=True, headers={"User-Agent": "MRRDrafter/0.2"})
+    client = client or _new_client()
     saved: list[str] = []
     source = None
     note = None
@@ -133,6 +146,42 @@ async def fetch_fulltext(art: PubMedArticle, ref_dir: Path, client: httpx.AsyncC
                     "pub_year": art.pub_year, "status": art.fulltext_status, "source": art.fulltext_source,
                     "files": art.fulltext_files}, ensure_ascii=False, indent=2), encoding="utf-8")
     return art
+
+
+async def fetch_fulltexts_parallel(
+    articles: list[PubMedArticle],
+    ref_dir: Path,
+    *,
+    max_concurrency: int = 4,
+    client: httpx.AsyncClient | None = None,
+    on_done: Callable[[PubMedArticle], None] | None = None,
+) -> list[PubMedArticle]:
+    """여러 문헌 원문을 하나의 공유 클라이언트로 제한 병렬(Semaphore) 저장. 입력 순서를 유지해 반환."""
+    if not articles:
+        return []
+    own = client is None
+    client = client or _new_client()
+    sem = asyncio.Semaphore(max(1, max_concurrency))
+
+    async def one(art: PubMedArticle) -> PubMedArticle:
+        async with sem:
+            t0 = time.monotonic()
+            try:
+                await fetch_fulltext(art, ref_dir, client)
+            except Exception as exc:  # 한 건의 실패가 전체를 막지 않도록 초록 폴백
+                art.fulltext_status = "abstract_only"
+                art.fulltext_source, art.fulltext_files = None, []
+                art.fulltext_note = f"원문 저장 실패({type(exc).__name__}) — {STATUS_ABSTRACT_ONLY}"
+            _log.info("fulltext fetch article=%s status=%s elapsed_sec=%.2f", art.number, art.fulltext_status, time.monotonic() - t0)
+            if on_done is not None:
+                on_done(art)
+            return art
+
+    try:
+        return list(await asyncio.gather(*(one(a) for a in articles)))
+    finally:
+        if own:
+            await client.aclose()
 
 
 def save_manual_pdf(art: PubMedArticle, ref_dir: Path, content: bytes) -> PubMedArticle:

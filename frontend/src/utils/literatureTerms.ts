@@ -100,10 +100,15 @@ export function resolveLiteratureSurveyTerms(
 export function buildLiteratureSummarizePayload(
   caseRecord: CaseRecord,
   searchedTerms?: LiteratureSearchTerms | null,
-): { drug_terms: string[]; ae_terms: string[] } {
+  options?: { fetchMissingFulltext?: boolean },
+): { drug_terms: string[]; ae_terms: string[]; fetch_missing_fulltext?: boolean } {
   const resolved = resolveLiteratureSurveyTerms(caseRecord, searchedTerms);
-  return {
+  const payload: { drug_terms: string[]; ae_terms: string[]; fetch_missing_fulltext?: boolean } = {
     drug_terms: resolved.step4DrugTerms,
     ae_terms: resolved.step4AeTerms,
   };
+  if (options) {
+    payload.fetch_missing_fulltext = Boolean(options.fetchMissingFulltext);
+  }
+  return payload;
 }

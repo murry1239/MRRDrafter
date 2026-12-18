@@ -16,7 +16,7 @@ class AnthropicProvider(BaseLLMProvider):
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY is required for AnthropicProvider.")
         self.model_name = model
-        self._client = AsyncAnthropic(api_key=api_key)
+        self._client = AsyncAnthropic(api_key=api_key, timeout=75.0, max_retries=1)
 
     async def generate_json(
         self,

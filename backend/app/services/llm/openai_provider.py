@@ -16,7 +16,7 @@ class OpenAIProvider(BaseLLMProvider):
         if not api_key:
             raise ValueError("OPENAI_API_KEY is required for OpenAIProvider.")
         self.model_name = model
-        self._client = AsyncOpenAI(api_key=api_key)
+        self._client = AsyncOpenAI(api_key=api_key, timeout=75.0, max_retries=1)
 
     async def generate_json(
         self,

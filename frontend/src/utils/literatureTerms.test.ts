@@ -111,6 +111,16 @@ export function runLiteratureTermsTests(): void {
     { drug_terms: ['Step4Drug'], ae_terms: ['Step4AE'] },
     'payload carries Step 4 terms',
   );
+  assertDeepEqual(
+    buildLiteratureSummarizePayload(cWithStored, { drugTerms: ['Step4Drug'], aeTerms: ['Step4AE'] }, { fetchMissingFulltext: true }),
+    { drug_terms: ['Step4Drug'], ae_terms: ['Step4AE'], fetch_missing_fulltext: true },
+    'payload carries fetch_missing_fulltext when option given',
+  );
+  assertDeepEqual(
+    buildLiteratureSummarizePayload(cWithStored, null, {}).fetch_missing_fulltext,
+    false,
+    'fetch_missing_fulltext defaults to false when options object has no flag',
+  );
 
   // 3. Stored Step 4 pubmed terms used if local state is empty (e.g., after reload)
   const fromStored = resolveLiteratureSurveyTerms(cWithStored, null);

@@ -40,3 +40,12 @@ class BaseLLMProvider(ABC):
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a structured JSON dictionary from prompts."""
+
+
+class LLMProviderError(RuntimeError):
+    """Provider 호출 실패를 사용자 친화적 한국어 메시지로 전달. status_code/retryable로 재시도 여부를 판단한다."""
+
+    def __init__(self, message: str, *, status_code: int | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable

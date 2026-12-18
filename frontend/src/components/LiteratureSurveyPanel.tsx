@@ -67,6 +67,13 @@ function computeClientReadiness(
   return missing;
 }
 
+const PHASE_LABELS: Record<string, string> = {
+  prepare: '문헌 준비 중',
+  fetch: '원문 다운로드 중',
+  analyze: 'AI 문헌조사 생성 중',
+  compose: '초안 구성 중',
+};
+
 /**
  * MRR [문헌조사] 초안: [문헌 저장 및 요약] 버튼 → 선택 문헌 원문 저장(PMC·Unpaywall, 유료는 초록 폴백) →
  * [문헌검색기4MRR]와 같은 외부 AI 엔진으로 발생률·병태생리·인과성 근거 추출 → 초안 작성.
@@ -90,13 +97,28 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
   const [err, setErr] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [progressMap, setProgressMap] = useState<Record<number, ArticleProgress>>({});
+  const [fetchMissingFulltext, setFetchMissingFulltext] = useState(false); // 기본 OFF = 빠른 모드
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [phaseTimeline, setPhaseTimeline] = useState<{ label: string; startSec: number }[]>([]);
+  const startRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const latest = useRef(caseRecord);
   latest.current = caseRecord;
 
+  // 실행 중 1초마다 경과 시간 갱신
+  useEffect(() => {
+    if (!running) return undefined;
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startRef.current) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setPhaseTimeline([]);
+    setElapsedSec(0);
     setRunning(false);
     setErr(null);
     setStatus('');
@@ -125,6 +147,9 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
   const saveAndSummarize = async () => {
     setErr(null);
     setProgressMap({});
+    setPhaseTimeline([]);
+    startRef.current = Date.now();
+    setElapsedSec(0);
     setRunning(true);
     setStatus('선택 문헌 원문 저장 및 외부 AI 분석 준비 중…');
     try {
@@ -139,6 +164,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
       const summarizePayload = buildLiteratureSummarizePayload(
         activeRecord,
         searchedLiteratureTerms,
+        { fetchMissingFulltext },
       );
       const resp = await fetch(api.literatureSummarizeUrl(caseRecord.case_id), {
         method: 'POST',
@@ -168,6 +194,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
       let fetchDoneCount = 0;
       let analyzeDoneCount = 0;
       let receivedFatalError = false;
+      let serverTotalSec: number | null = null;
 
       const processLine = (line: string) => {
         if (!line.trim()) return;
@@ -179,6 +206,11 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
           basis?: string;
           finished?: boolean;
           warnings?: string[];
+          skipped?: boolean;
+          phase?: string;
+          message?: string;
+          elapsed_sec?: number;
+          timing?: { total_sec?: number };
         };
         try {
           ev = JSON.parse(line);
@@ -192,6 +224,19 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
           onToast('error', ev.error);
           return;
         }
+        if (ev.stage === 'phase' && ev.phase) {
+          const startSec = Math.floor(ev.elapsed_sec ?? (Date.now() - startRef.current) / 1000);
+          const label = PHASE_LABELS[ev.phase] ?? ev.message ?? ev.phase;
+          setPhaseTimeline((prev) =>
+            prev.length > 0 && prev[prev.length - 1].label === label ? prev : [...prev, { label, startSec }],
+          );
+          setStatus(ev.message ?? label);
+          return;
+        }
+        if (ev.finished) {
+          if (typeof ev.timing?.total_sec === 'number') serverTotalSec = ev.timing.total_sec;
+          return;
+        }
         if (ev.stage === 'fetch' && ev.number != null) {
           fetchDoneCount += 1;
           const num = ev.number;
@@ -199,7 +244,7 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
             ...prev,
             [num]: { ...prev[num], fetchStatus: ev.status ?? 'abstract_only' },
           }));
-          const label = ev.status === 'abstract_only' ? '초록만 사용' : '전문 저장됨';
+          const label = ev.status === 'abstract_only' ? '초록 사용' : '저장된 원문 사용';
           setStatus(`원문 확인 중 (#${num} · ${label} · ${fetchDoneCount}/${totalSelected})`);
         }
         if (ev.stage === 'analyze' && ev.number != null) {
@@ -242,16 +287,17 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
       const synced = await api.getCase(caseRecord.case_id);
       onCaseSynced(synced);
 
+      const totalLabel = (serverTotalSec ?? (Date.now() - startRef.current) / 1000).toFixed(1);
       if (partialAnalyzeErrors > 0) {
         setStatus(
-          `완료 (일부 문헌 ${partialAnalyzeErrors}편 실패) — 아래 경고와 초안을 확인한 뒤 [작성내용 저장]하세요.`,
+          `완료 (${totalLabel}초 소요, 일부 문헌 ${partialAnalyzeErrors}편 실패) — 아래 경고와 초안을 확인한 뒤 [작성내용 저장]하세요.`,
         );
         onToast(
           'error',
           `문헌 분석 완료 (총 ${totalSelected}편 중 ${partialAnalyzeErrors}편 실패 — 경고를 확인해 주세요).`,
         );
       } else {
-        setStatus('완료 — 초안을 검토·수정한 뒤 [작성내용 저장]하세요.');
+        setStatus(`완료 (${totalLabel}초 소요) — 초안을 검토·수정한 뒤 [작성내용 저장]하세요.`);
         onToast('success', `[문헌조사] 초안을 생성했습니다 (총 ${totalSelected}편 분석 완료).`);
       }
     } catch (e) {
@@ -405,10 +451,33 @@ export const LiteratureSurveyPanel: React.FC<Props> = ({
         {running && (
           <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-indigo-800">
             <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-            진행: {completedAnalyzeCount}/{totalSelected}편
+            진행: {completedAnalyzeCount}/{totalSelected}편 · {elapsedSec}초 경과
           </span>
         )}
       </div>
+
+      <label className="inline-flex items-center gap-2 text-[13.5px] text-slate-700 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={fetchMissingFulltext}
+          disabled={running}
+          onChange={(e) => setFetchMissingFulltext(e.target.checked)}
+          className="h-4 w-4 cursor-pointer accent-indigo-600"
+        />
+        미저장 원문 다운로드 시도 (기본: 저장된 원문 사용 · 없으면 즉시 초록)
+      </label>
+
+      {phaseTimeline.length > 0 && (
+        <div className="text-[13.5px] text-slate-600">
+          {phaseTimeline
+            .map((p, i) => {
+              const end = i + 1 < phaseTimeline.length ? phaseTimeline[i + 1].startSec : elapsedSec;
+              const dur = running || i + 1 < phaseTimeline.length ? Math.max(0, end - p.startSec) : null;
+              return dur == null ? p.label : `${p.label} (${dur}초)`;
+            })
+            .join(' → ')}
+        </div>
+      )}
 
       {status && (
         <div className="flex items-center gap-1.5 text-[14.5px] font-medium text-slate-700">

@@ -127,3 +127,44 @@ def test_summarize_route_blocks_overlong_terms(tmp_path, monkeypatch):
     assert r.status_code == 200
     evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
     assert "error" in evs[-1] and "80자" in evs[-1]["error"] and not llm.calls
+
+
+def test_summarize_route_passes_fetch_flag_and_streams_phase_and_timing(tmp_path, monkeypatch):
+    from app.services import literature_analysis as la
+
+    seen = []
+    orig = la.stream_summary
+
+    def spy(*a, **kw):
+        seen.append(kw.get("fetch_missing_fulltext"))
+        return orig(*a, **kw)
+
+    monkeypatch.setattr(la, "stream_summary", spy)
+    llm = FakeLLM()
+    _, c = _setup(tmp_path, monkeypatch, llm)
+    r = TestClient(app).post(f"/api/cases/{c.case_id}/literature-survey/summarize")
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert seen == [False]  # 기본 = 빠른 모드
+    assert [e["phase"] for e in evs if e.get("stage") == "phase"] == ["prepare", "analyze", "compose"]
+    assert any(e.get("stage") == "fetch" and e.get("skipped") for e in evs)
+    t = evs[-1]["timing"]
+    assert evs[-1]["finished"] and t["mode"] == "fast" and {"fetch_sec", "analyze_sec", "total_sec"} <= set(t)
+
+    r2 = TestClient(app).post(f"/api/cases/{c.case_id}/literature-survey/summarize", json={"fetch_missing_fulltext": True})
+    assert r2.status_code == 200 and seen[-1] is True
+    assert json.loads(r2.text.splitlines()[-1])["timing"]["mode"] == "fetch"
+
+
+def test_summarize_route_batches_multiple_abstracts_in_one_call(tmp_path, monkeypatch):
+    from tests.test_literature_analysis import BatchLLM, _multi_case
+
+    llm = BatchLLM()
+    repo = CaseRepository(tmp_path)
+    monkeypatch.setattr(rr, "repo", repo)
+    monkeypatch.setattr(rr, "get_llm_provider", lambda **kw: llm)
+    c = _multi_case(3)
+    repo.save(c)
+    r = TestClient(app).post(f"/api/cases/{c.case_id}/literature-survey/summarize")
+    evs = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+    assert evs[-1]["finished"] and len(llm.calls) == 1
+    assert all(a.extraction for a in repo.get(c.case_id).medical_assessment.pubmed.articles)

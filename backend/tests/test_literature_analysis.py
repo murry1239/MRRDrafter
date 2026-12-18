@@ -279,3 +279,344 @@ async def test_stream_summary_sends_step4_terms_and_anchored_prompt(tmp_path):
     assert sent["drug_substances"] == ["Atorvastatin"]
     assert sent["adverse_events"] == ["Chest pain"]
     assert "drug_substances" in llm.system_prompts[0] and "adverse_events" in llm.system_prompts[0]
+
+
+# ---------------------------------------------------------------------------
+# 속도 최적화: 빠른 모드 · 초록 단일 배치 · 전문 병렬 · 타임아웃/재시도/데드라인
+# ---------------------------------------------------------------------------
+import asyncio  # noqa: E402
+
+from app.services import reference_store  # noqa: E402
+from app.services.llm.base import LLMProviderError  # noqa: E402
+
+
+def _multi_case(n, *, status="abstract_only"):
+    c = _case()
+    c.medical_assessment.pubmed.articles = [
+        PubMedArticle(number=i, pmid=str(100 + i), title=f"Paper {i} on Drugsubstanol", journal=f"J{i}", pub_year="2020",
+                      abstract=f"Incidence was {i}.5% in {i}00 patients.", fulltext_status=status)
+        for i in range(1, n + 1)
+    ]
+    apply_selected_article_numbers(c, ",".join(str(i) for i in range(1, n + 1)))
+    return c
+
+
+class BatchLLM(FakeLLM):
+    """배치 payload("literatures")면 items를, 단건이면 단일 객체를 반환."""
+
+    async def generate_json(self, system, user, *, task_name="", context=None):
+        await super().generate_json(system, user, task_name=task_name, context=context)
+        sent = json.loads(user)
+        if "literatures" in sent:
+            return {"items": [{"number": x["number"], "relatedness": "연관", "incidence": {"text": f"{x['number']}.5%", "location": "초록"},
+                               "mechanism": "", "causality_link": "지지", "stance": "support"} for x in sent["literatures"]]}
+        return self.result
+
+
+@pytest.mark.asyncio
+async def test_default_fast_mode_never_downloads(tmp_path, monkeypatch):
+    c = _multi_case(1, status=None)
+
+    async def boom(*a, **k):
+        raise AssertionError("fetch must not be called in fast mode")
+
+    monkeypatch.setattr(reference_store, "fetch_fulltext", boom)
+    monkeypatch.setattr(reference_store, "fetch_fulltexts_parallel", boom)
+    llm = FakeLLM()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    fetch = [e for e in events if e.get("stage") == "fetch"]
+    assert fetch == [{"stage": "fetch", "number": 1, "status": "abstract_only", "skipped": True}]
+    assert c.medical_assessment.pubmed.articles[0].fulltext_status is None
+    assert events[-1]["finished"] and len(llm.calls) == 1
+    assert events[-1]["timing"]["mode"] == "fast"
+    phases = [e["phase"] for e in events if e.get("stage") == "phase"]
+    assert phases == ["prepare", "analyze", "compose"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_missing_fulltext_fetches_only_unfetched_in_parallel(tmp_path, monkeypatch):
+    c = _multi_case(3, status=None)
+    a1, a2, a3 = c.medical_assessment.pubmed.articles
+    a2.fulltext_status = "abstract_only"  # 이미 시도됨 → 재다운로드 금지
+    a3.fulltext_status = "pdf"
+    a3.fulltext_files = ["missing.pdf"]  # 파일 없음 → 초록 처리
+    seen: list = []
+
+    async def fake_parallel(arts, ref_dir, *, max_concurrency=4, client=None, on_done=None):
+        seen.append((list(arts), max_concurrency))
+        for a in arts:
+            a.fulltext_status = "abstract_only"
+            if on_done:
+                on_done(a)
+        return arts
+
+    async def boom(*a, **k):
+        raise AssertionError("sequential fetch_fulltext must not be used")
+
+    monkeypatch.setattr(reference_store, "fetch_fulltexts_parallel", fake_parallel)
+    monkeypatch.setattr(reference_store, "fetch_fulltext", boom)
+    llm = BatchLLM()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm, fetch_missing_fulltext=True)]
+    assert len(seen) == 1 and [a.number for a in seen[0][0]] == [1] and seen[0][1] == la.FETCH_CONCURRENCY == 4
+    fetch = {e["number"]: e for e in events if e.get("stage") == "fetch"}
+    assert not fetch[1].get("skipped") and fetch[2]["skipped"] and fetch[3]["skipped"]
+    assert events[-1]["finished"] and events[-1]["timing"]["mode"] == "fetch"
+
+
+@pytest.mark.asyncio
+async def test_abstract_articles_use_one_batch_call_with_zero_pii(tmp_path):
+    c = _multi_case(4)
+    c.medical_assessment.relatedness.rationale = "2026-05-21 투여 후 발생"
+    llm = BatchLLM()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm, drug_terms=["Atorvastatin"], ae_terms=["Chest pain"])]
+    assert len(llm.calls) == 1 and "literatures" in json.loads(llm.calls[0])
+    assert "literature" not in json.loads(llm.calls[0])
+    sent = json.loads(llm.calls[0])
+    assert set(sent) <= la.ALLOWED_BATCH_TOP_FIELDS
+    assert [x["number"] for x in sent["literatures"]] == [1, 2, 3, 4]
+    assert all(set(x) <= la.ALLOWED_LITERATURE_FIELDS for x in sent["literatures"])
+    assert sent["drug_substances"] == ["Atorvastatin"] and "2026-05-21" not in llm.calls[0]
+    for leaked in ("홍길동", "S03-006", "PRODX", "Seoul Test Hospital"):
+        assert leaked not in llm.calls[0]
+    assert "items" in llm.system_prompts[0] and "ONE response" in llm.system_prompts[0]
+    arts = c.medical_assessment.pubmed.articles
+    assert all(a.extraction and a.extraction_basis == "초록" for a in arts)
+    analyze = [e for e in events if e.get("stage") == "analyze"]
+    assert sorted(e["number"] for e in analyze) == [1, 2, 3, 4] and all(e["basis"] == "초록" and "elapsed_sec" in e for e in analyze)
+    assert events[-1]["timing"]["total_sec"] >= 0 and events[-1]["finished"]
+    # 번호 검증: 문헌 텍스트에 없는 숫자는 문헌별 경고
+    assert not any("확인 필요" in w for w in arts[0].extraction_warnings)
+
+
+@pytest.mark.asyncio
+async def test_batch_number_verification_per_article_and_missing_item(tmp_path):
+    c = _multi_case(3)
+
+    class L(FakeLLM):
+        async def generate_json(self, system, user, *, task_name="", context=None):
+            await super().generate_json(system, user, task_name=task_name, context=context)
+            return {"items": [
+                {"number": 1, "relatedness": "r", "incidence": {"text": "99.9%", "location": "초록"}, "stance": "support"},
+                {"number": 2, "relatedness": "r", "incidence": {"text": "2.5%", "location": "초록"}, "stance": "support"},
+            ]}
+
+    llm = L()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    arts = c.medical_assessment.pubmed.articles
+    assert len(llm.calls) == 1
+    assert any("99" in w for w in arts[0].extraction_warnings)  # 1번만 문헌에 없는 숫자
+    assert not any("확인 필요" in w for w in arts[1].extraction_warnings)
+    err = [e for e in events if e.get("stage") == "analyze" and e.get("error")]
+    assert [e["number"] for e in err] == [3] and events[-1]["finished"]
+    assert any("#3" in w for w in events[-1]["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_batch_blocks_overlong_terms_and_pii_before_any_call(tmp_path):
+    c = _multi_case(3)
+    llm = BatchLLM()
+    with pytest.raises(la.PayloadPolicyError, match="80자"):
+        _ = [e async for e in la.stream_summary(c, tmp_path, llm, drug_terms=["X" * 81])]
+    with pytest.raises(la.PayloadPolicyError):
+        _ = [e async for e in la.stream_summary(c, tmp_path, llm, ae_terms=["S03-006"])]
+    assert not llm.calls
+    with pytest.raises(la.PayloadPolicyError):
+        la.assert_payload_whitelisted({"drug_substances": [], "literatures": [{"number": 1, "subject_id": "x"}]})
+    with pytest.raises(la.PayloadPolicyError):
+        la.assert_payload_whitelisted({"literatures": [], "narrative": "x"})
+
+
+def _write_xml(tmp_path, art):
+    name = f"{art.number}_x.xml"
+    body = "<?xml version='1.0'?><article><body><sec><title>Results</title><p>" + (
+        f"Drugsubstanol incidence of hepatic events was {art.number}.5% in the treated cohort of patients. " * 2) + "</p></sec></body></article>"
+    (tmp_path / name).write_text(body, encoding="utf-8")
+    art.fulltext_status, art.fulltext_files = "xml", [name]
+
+
+@pytest.mark.asyncio
+async def test_fulltext_articles_run_in_parallel_bounded_and_compose_in_order(tmp_path):
+    c = _multi_case(5)
+    for a in c.medical_assessment.pubmed.articles:
+        _write_xml(tmp_path, a)
+    state = {"active": 0, "peak": 0}
+
+    class Slow(FakeLLM):
+        async def generate_json(self, system, user, *, task_name="", context=None):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            try:
+                await asyncio.sleep(0.05 * (6 - json.loads(user)["literature"]["number"]))  # 번호 큰 문헌이 먼저 끝남
+                return await super().generate_json(system, user, task_name=task_name, context=context)
+            finally:
+                state["active"] -= 1
+
+    llm = Slow()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    assert la.FULLTEXT_CONCURRENCY == 3 and state["peak"] == 3 and len(llm.calls) == 5
+    order = [e["number"] for e in events if e.get("stage") == "analyze"]
+    assert sorted(order) == [1, 2, 3, 4, 5] and order != [1, 2, 3, 4, 5]  # 완료 순으로 스트리밍
+    assert all(e["basis"] == "전문 발췌" for e in events if e.get("stage") == "analyze")
+    body = events[-1]["text"]
+    assert [body.index(f"[{n}] J{n}") for n in range(1, 6)] == sorted(body.index(f"[{n}] J{n}") for n in range(1, 6))
+
+
+class _Err(Exception):
+    def __init__(self, msg, status_code=None):
+        super().__init__(msg)
+        self.status_code = status_code
+
+
+class Flaky(FakeLLM):
+    def __init__(self, errors):
+        super().__init__()
+        self.errors = list(errors)
+
+    async def generate_json(self, system, user, *, task_name="", context=None):
+        out = await super().generate_json(system, user, task_name=task_name, context=context)
+        if self.errors:
+            raise self.errors.pop(0)
+        return out
+
+
+@pytest.mark.asyncio
+async def test_transient_error_retried_once_only(tmp_path):
+    c = _multi_case(1)
+    llm = Flaky([asyncio.TimeoutError()])
+    events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    assert len(llm.calls) == 2 and events[-1]["finished"] and not any(e.get("error") for e in events)
+    assert events[-1]["timing"] and la.LLM_MAX_RETRIES == 1
+
+    c2 = _multi_case(1)
+    llm2 = Flaky([_Err("서버 오류", 503), _Err("서버 오류", 503), _Err("서버 오류", 503)])
+    events2 = [e async for e in la.stream_summary(c2, tmp_path, llm2)]
+    assert len(llm2.calls) == 2 and any(e.get("error") for e in events2) and events2[-1]["finished"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exc", [_Err("quota", 429), _Err("nf", 404), _Err("bad", 400), _Err("auth", 401), _Err("deny", 403),
+                                 LLMProviderError("x", status_code=429), la.PayloadPolicyError("차단")])
+async def test_non_retryable_errors_are_not_retried(tmp_path, exc):
+    c = _multi_case(1)
+    llm = Flaky([exc, exc])
+    if isinstance(exc, la.PayloadPolicyError):
+        with pytest.raises(la.PayloadPolicyError):
+            _ = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    else:
+        events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+        assert any(e.get("error") for e in events) and events[-1]["finished"]
+    assert len(llm.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_per_call_timeout_retries_once_then_reports(tmp_path, monkeypatch):
+    monkeypatch.setattr(la, "LLM_CALL_TIMEOUT_SEC", 0.05)
+    c = _multi_case(1)
+
+    class Hang(FakeLLM):
+        async def generate_json(self, system, user, *, task_name="", context=None):
+            self.calls.append(user)
+            await asyncio.sleep(5)
+
+    llm = Hang()
+    events = [e async for e in la.stream_summary(c, tmp_path, llm)]
+    assert len(llm.calls) == 2
+    assert any("시간 초과" in e.get("error", "") for e in events) and events[-1]["finished"]
+
+
+@pytest.mark.asyncio
+async def test_total_deadline_stops_gracefully_with_korean_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(la, "TOTAL_SUMMARY_TIMEOUT_SEC", 0.1)
+    c = _multi_case(4)
+
+    class Hang(FakeLLM):
+        async def generate_json(self, system, user, *, task_name="", context=None):
+            self.calls.append(user)
+            await asyncio.sleep(5)
+
+    llm = Hang()
+    events = await asyncio.wait_for(_collect(la.stream_summary(c, tmp_path, llm)), timeout=5)
+    assert len(llm.calls) == 1  # 데드라인 초과는 재시도하지 않음
+    assert events[-1]["finished"] and any("제한 시간" in w for w in events[-1]["warnings"])
+    assert any("제한 시간" in e.get("error", "") for e in events if e.get("stage") == "analyze")
+
+
+async def _collect(agen):
+    return [e async for e in agen]
+
+
+# ---------------------------------------------------------------------------
+# Gemini provider
+# ---------------------------------------------------------------------------
+from google.genai import errors as genai_errors  # noqa: E402
+
+from app.services.llm import gemini_provider as gp  # noqa: E402
+
+
+class _FakeModels:
+    def __init__(self, outcomes):
+        self.outcomes, self.configs = list(outcomes), []
+
+    def generate_content(self, *, model, contents, config):
+        self.configs.append(config)
+        out = self.outcomes.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return type("R", (), {"text": out})()
+
+
+def _gemini(outcomes):
+    p = object.__new__(gp.GeminiProvider)
+    p.model_name = "gemini-3.5-flash-lite"
+    p._thinking_off_supported = True
+    models = _FakeModels(outcomes)
+    p._client = type("C", (), {"models": models})()
+    return p, models
+
+
+def _api_err(code, status, msg="m"):
+    cls = genai_errors.ClientError if code < 500 else genai_errors.ServerError
+    return cls(code, {"error": {"message": msg, "status": status}})
+
+
+@pytest.mark.asyncio
+async def test_gemini_disables_thinking_and_caps_output():
+    p, m = _gemini(['{"a": 1}'])
+    assert await p.generate_json("s", "u", task_name=la.TASK) == {"a": 1}
+    cfg = m.configs[0]
+    assert cfg.thinking_config.thinking_budget == 0 and cfg.max_output_tokens == 8192
+    assert gp.HTTP_TIMEOUT_MS == 75_000
+
+
+@pytest.mark.asyncio
+async def test_gemini_retries_once_without_thinking_when_rejected():
+    p, m = _gemini([_api_err(400, "INVALID_ARGUMENT", "Budget 0 is invalid. This model only works in thinking mode (thinking_budget)"), '{"ok": true}'])
+    assert await p.generate_json("s", "u", task_name=la.TASK) == {"ok": True}
+    assert m.configs[0].thinking_config is not None and m.configs[1].thinking_config is None
+    assert p._thinking_off_supported is False
+
+
+@pytest.mark.asyncio
+async def test_gemini_unrelated_400_does_not_trigger_thinking_fallback():
+    p, m = _gemini([_api_err(400, "INVALID_ARGUMENT", "bad request body")])
+    with pytest.raises(LLMProviderError):
+        await p.generate_json("s", "u", task_name=la.TASK)
+    assert len(m.configs) == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_errors_are_korean_and_flagged_retryable_correctly():
+    cases = [(_api_err(429, "RESOURCE_EXHAUSTED"), "할당량", False), (_api_err(404, "NOT_FOUND"), "모델", False),
+             (_api_err(503, "UNAVAILABLE"), "서버 오류", True), (asyncio.TimeoutError(), "시간 초과", True)]
+    for exc, word, retry in cases:
+        p, _ = _gemini([exc])
+        with pytest.raises(LLMProviderError) as ei:
+            await p.generate_json("s", "u", task_name=la.TASK)
+        assert word in str(ei.value) and ei.value.retryable is retry and la.is_retryable_error(ei.value) is retry
+
+
+def test_openai_and_anthropic_clients_have_explicit_timeout_and_one_retry():
+    from app.services.llm.anthropic_provider import AnthropicProvider
+    from app.services.llm.openai_provider import OpenAIProvider
+    for prov in (OpenAIProvider("k"), AnthropicProvider("k")):
+        assert prov._client.max_retries == 1 and prov._client.timeout == 75.0

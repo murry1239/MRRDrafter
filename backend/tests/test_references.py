@@ -101,3 +101,73 @@ def test_large_excerpt_for_external_ai_prefers_results_sections():
     assert len(paras) == 2 and boost == {1}
     ex = rs.select_excerpt("abs", paras * 50, ["Drugsubstanol"], [], max_chars=25000, para_cap=3000, boost={1})
     assert 3500 < len(ex) <= 25000 and "3.1%" in ex
+
+
+def test_fetch_timeout_is_strict_and_client_has_no_hidden_retries():
+    t = rs.FETCH_TIMEOUT
+    assert (t.connect, t.read, t.write, t.pool) == (5.0, 12.0, 10.0, 5.0)
+    client = rs._new_client()
+    try:
+        assert client.timeout == t and client.follow_redirects is True
+    finally:
+        import asyncio
+        asyncio.run(client.aclose())
+
+
+@pytest.mark.asyncio
+async def test_fetch_fulltexts_parallel_runs_concurrently_with_bound(tmp_path):
+    import asyncio
+    state = {"active": 0, "peak": 0}
+
+    async def handler(req: httpx.Request):
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        await asyncio.sleep(0.05)
+        state["active"] -= 1
+        return httpx.Response(404)
+
+    arts = [PubMedArticle(number=i, pmid=str(100 + i), title=f"T{i}", journal="J", pub_year="2020") for i in range(1, 7)]
+    done = []
+    async with _mock_client(handler) as c:
+        out = await rs.fetch_fulltexts_parallel(arts, tmp_path, max_concurrency=3, client=c, on_done=done.append)
+    assert [a.number for a in out] == [1, 2, 3, 4, 5, 6] and len(done) == 6
+    assert 1 < state["peak"] <= 3
+    assert all(a.fulltext_status == "abstract_only" for a in out)
+    assert await rs.fetch_fulltexts_parallel([], tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_fetch_fulltexts_parallel_isolates_failures(tmp_path, monkeypatch):
+    async def flaky(art, ref_dir, client=None):
+        if art.number == 2:
+            raise RuntimeError("boom")
+        art.fulltext_status = "pdf"
+        return art
+
+    monkeypatch.setattr(rs, "fetch_fulltext", flaky)
+    arts = [PubMedArticle(number=i, pmid=str(i), title="T", journal="J", pub_year="2020") for i in (1, 2, 3)]
+    out = await rs.fetch_fulltexts_parallel(arts, tmp_path)
+    assert [a.fulltext_status for a in out] == ["pdf", "abstract_only", "pdf"]
+
+
+def test_fetch_route_uses_parallel_and_skips_manual_pdf(tmp_path, monkeypatch):
+    from app.api import routes_references as rr
+    repo = CaseRepository(tmp_path)
+    monkeypatch.setattr(rr, "repo", repo)
+    c = _case()
+    apply_selected_article_numbers(c, "1")
+    c.medical_assessment.pubmed.articles.append(PubMedArticle(number=2, pmid="222", title="B", journal="J", pub_year="2021",
+                                                              fulltext_status="pdf", fulltext_source="수동 첨부"))
+    apply_selected_article_numbers(c, "1,2")
+    repo.save(c)
+    seen = []
+
+    async def fake(arts, ref_dir, *, max_concurrency=4, **kw):
+        seen.append(([a.number for a in arts], max_concurrency))
+        for a in arts:
+            a.fulltext_status = "abstract_only"
+        return arts
+
+    monkeypatch.setattr(rs, "fetch_fulltexts_parallel", fake)
+    r = TestClient(app).post(f"/api/cases/{c.case_id}/references/fetch")
+    assert r.status_code == 200 and seen == [([1], 4)]

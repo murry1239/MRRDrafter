@@ -22,6 +22,7 @@ class LiteratureSummarizeRequest(BaseModel):
 
     drug_terms: Optional[list[str] | str] = None
     ae_terms: Optional[list[str] | str] = None
+    fetch_missing_fulltext: bool = False  # 기본 False = 빠른 모드(저장된 원문만 사용, 없으면 즉시 초록)
 
 
 def _case(case_id: str) -> CaseRecord:
@@ -43,10 +44,11 @@ async def fetch_references(case_id: str) -> CaseRecord:
     """선택된 문헌의 오픈액세스 원문(PMC → Unpaywall)을 data/cases/{id}/references/ 에 저장. 실패 시 '초록만 사용'."""
     case = _case(case_id)
     ref_dir = repo.references_dir(case_id)
-    for art in literature_analysis.selected_articles(case):
-        if art.fulltext_status == "pdf" and art.fulltext_source == "수동 첨부":
-            continue  # 사용자가 직접 첨부한 PDF는 유지
-        await reference_store.fetch_fulltext(art, ref_dir)
+    targets = [
+        art for art in literature_analysis.selected_articles(case)
+        if not (art.fulltext_status == "pdf" and art.fulltext_source == "수동 첨부")  # 사용자가 직접 첨부한 PDF는 유지
+    ]
+    await reference_store.fetch_fulltexts_parallel(targets, ref_dir, max_concurrency=literature_analysis.FETCH_CONCURRENCY)
     repo.save(case)
     return case
 
@@ -85,6 +87,7 @@ async def summarize_literature(
     case = _case(case_id)
     req_drug_terms = payload.drug_terms if payload is not None else None
     req_ae_terms = payload.ae_terms if payload is not None else None
+    req_fetch_missing = bool(payload.fetch_missing_fulltext) if payload is not None else False
     missing = literature_analysis.readiness(case, drug_terms=req_drug_terms, ae_terms=req_ae_terms)
     if missing:
         raise HTTPException(status_code=400, detail=" / ".join(missing))
@@ -96,10 +99,11 @@ async def summarize_literature(
     async def gen():
         try:
             async for ev in literature_analysis.stream_summary(
-                case, ref_dir, llm, drug_terms=req_drug_terms, ae_terms=req_ae_terms
+                case, ref_dir, llm, drug_terms=req_drug_terms, ae_terms=req_ae_terms,
+                fetch_missing_fulltext=req_fetch_missing,
             ):
                 yield json.dumps(ev, ensure_ascii=False) + "\n"
-                if ev.get("stage") or ev.get("finished"):
+                if (ev.get("stage") and ev.get("stage") != "phase") or ev.get("finished"):
                     repo.save(case)
         except literature_analysis.PayloadPolicyError as exc:
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
