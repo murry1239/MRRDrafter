@@ -60,6 +60,9 @@ jobs:
               assert name != ".env", f"Forbidden .env in dist: {p}"
               assert not name.startswith("meddra") or not name.endswith(".db"), f"Forbidden meddra.db: {p}"
               assert "eval_samples" not in p.parts, f"Forbidden eval_samples: {p}"
+              assert "sae_samples" not in p.parts, f"Forbidden sae_samples: {p}"
+              assert "id-ato-os02" not in name, f"Forbidden sample file: {p}"
+              assert not (name.startswith("pv08b") and name.endswith(".docx")), f"Forbidden PV08B template: {p}"
 
           out_zip = Path("MRRDrafter-win64.zip")
           with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -68,7 +71,7 @@ jobs:
                       arc = Path("MRRDrafter") / p.relative_to(dist)
                       zf.write(p, arc.as_posix())
               # Explicitly include empty user-writable directories
-              for empty_dir in ("MRRDrafter/data/", "MRRDrafter/logs/"):
+              for empty_dir in ("MRRDrafter/data/", "MRRDrafter/logs/", "MRRDrafter/templates/mrr/"):
                   zf.writestr(empty_dir, b"")
           print(f"Created {out_zip} ({out_zip.stat().st_size / (1024*1024):.1f} MB)")
           "@

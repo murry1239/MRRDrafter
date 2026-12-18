@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FileCode2,
@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { handleDownloadClick } from '../utils/download';
-import type { CaseRecord, ExportValidationResult, SystemStatus } from '../types/case';
+import type { CaseRecord, ExportValidationResult, MrrTemplateStatus, SystemStatus } from '../types/case';
 import type { LiteratureSearchTerms } from '../utils/literatureTerms';
 import { LiteratureSurveyPanel } from './LiteratureSurveyPanel';
 import { ReferenceFilesPanel } from './ReferenceFilesPanel';
@@ -64,6 +64,54 @@ export const UserAssessmentSection: React.FC<Props> = ({
   const [reviewerNotes, setReviewerNotes] = useState(
     caseRecord.review_metadata.reviewer_notes || '',
   );
+
+  const [tplStatus, setTplStatus] = useState<MrrTemplateStatus | null>(null);
+  const [tplBusy, setTplBusy] = useState(false);
+  const tplInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getMrrTemplateStatus()
+      .then((st) => {
+        if (alive) setTplStatus(st);
+      })
+      .catch(() => {
+        /* status bar is optional; export still works with the default template */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setTplBusy(true);
+    try {
+      const st = await api.uploadMrrTemplate(file);
+      setTplStatus(st);
+      onToast('success', `PV08B 양식이 등록되었습니다: ${st.filename ?? file.name}`);
+    } catch (err) {
+      onToast('error', `PV08B 양식 업로드 실패: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTplBusy(false);
+    }
+  };
+
+  const handleTemplateDelete = async () => {
+    setTplBusy(true);
+    try {
+      const st = await api.deleteMrrTemplate();
+      setTplStatus(st);
+      onToast('success', '업로드한 PV08B 양식을 제거했습니다.');
+    } catch (err) {
+      onToast('error', `PV08B 양식 제거 실패: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTplBusy(false);
+    }
+  };
 
   const updateAssessment = (patch: Partial<typeof ma>) => {
     onChange({
@@ -384,6 +432,54 @@ export const UserAssessmentSection: React.FC<Props> = ({
           <div className="flex items-center gap-2.5 rounded-xl bg-emerald-50 px-4 py-3 text-[15.5px] font-semibold text-emerald-900">
             <CheckCircle2 className="h-5 w-5 text-emerald-600" />
             승인 완료: {caseRecord.review_metadata.reviewer_name} ({caseRecord.review_metadata.reviewed_at})
+          </div>
+        )}
+
+        {/* PV08B MRR template status / upload */}
+        {tplStatus && (
+          <div
+            className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-[15px] ${
+              tplStatus.configured
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            <input
+              ref={tplInputRef}
+              type="file"
+              accept=".docx"
+              className="hidden"
+              onChange={handleTemplateFile}
+            />
+            <span className="font-bold">PV08B MRR 양식 설정</span>
+            {tplStatus.configured ? (
+              <span className="rounded-full bg-emerald-600 px-3 py-1 text-[14px] font-semibold text-white">
+                PV08B 양식 연결됨: {tplStatus.filename}
+              </span>
+            ) : (
+              <span className="font-medium">
+                PV08B 공식 양식 미등록 (현재 기본 범용 양식 사용 중) — 사내 PV08B-V03 양식(.docx)을 1회 업로드하면 공식 서식으로 출력됩니다.
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={tplBusy}
+              onClick={() => tplInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[14px] font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {tplBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {tplStatus.configured ? '양식 교체' : 'PV08B 양식(.docx) 업로드'}
+            </button>
+            {tplStatus.configured && tplStatus.source === 'uploaded' && (
+              <button
+                type="button"
+                disabled={tplBusy}
+                onClick={handleTemplateDelete}
+                className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[14px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+              >
+                업로드 제거
+              </button>
+            )}
           </div>
         )}
 

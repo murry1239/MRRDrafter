@@ -562,3 +562,10 @@ export interface AIConnectionTestResponse {
   model: string;
   message: string;
 }
+
+export interface MrrTemplateStatus {
+  configured: boolean;
+  filename: string | null;
+  source: string;
+  path: string | null;
+}

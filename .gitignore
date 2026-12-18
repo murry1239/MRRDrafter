@@ -64,3 +64,6 @@ eval_samples/case_03/*
 build/
 dist/
 dist_exe/
+
+# Company PV08B MRR templates (never commit / bundle)
+PV08B-*.docx

@@ -63,6 +63,7 @@ set "OUT=dist\MRRDrafter"
 if exist ".env.example" copy /Y ".env.example" "%OUT%\.env.example" >nul
 if not exist "%OUT%\data" mkdir "%OUT%\data"
 if not exist "%OUT%\logs" mkdir "%OUT%\logs"
+if not exist "%OUT%\templates\mrr" mkdir "%OUT%\templates\mrr"
 
 echo.
 echo ============================================================

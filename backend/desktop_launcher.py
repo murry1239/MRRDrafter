@@ -38,6 +38,8 @@ APP_TITLE = "MRRDrafter 0.2"
 HOST = "127.0.0.1"
 PREFERRED_PORT = 8000
 LOG_FILENAME = "mrrdrafter.log"
+SINGLE_INSTANCE_MUTEX = "Local\\MRRDrafter_Desktop_SingleInstance_v02"
+_ERROR_ALREADY_EXISTS = 183
 
 logger = logging.getLogger("mrrdrafter.desktop")
 
@@ -132,6 +134,77 @@ def log_startup_environment(port: int) -> None:
     logger.info(".env exists=%s", get_env_file_path().exists())
     logger.info("meddra.db exists=%s", bool(meddra and Path(meddra).exists()))
     logger.info("port=%s", port)
+
+
+# --------------------------------------------------------------------------- single instance
+def acquire_single_instance_lock(mutex_name: str = SINGLE_INSTANCE_MUTEX) -> tuple[Any, bool]:
+    """Acquire a Windows named mutex. Returns ``(handle, already_running)``."""
+    if sys.platform != "win32":
+        return None, False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, mutex_name)
+        last_error = kernel32.GetLastError()
+        if last_error == _ERROR_ALREADY_EXISTS:
+            if handle:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+            return None, True
+        return handle, False
+    except Exception:  # pragma: no cover - never block startup on lock failure
+        logger.exception("single-instance lock failed; continuing without lock")
+        return None, False
+
+
+def release_single_instance_lock(handle: Any) -> None:
+    if not handle or sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.ReleaseMutex(ctypes.c_void_p(handle))
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+    except Exception:  # pragma: no cover
+        logger.exception("single-instance lock release failed")
+
+
+def focus_existing_window(title: str = APP_TITLE) -> bool:
+    """Restore & foreground an already-open app window. Returns False if none found."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, title)
+        if not hwnd:
+            return False
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:  # pragma: no cover
+        return False
+
+
+def notify_already_running() -> None:
+    if focus_existing_window(APP_TITLE):
+        return
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "MRRDrafter 0.2가 이미 실행 중입니다.\n잠시 후 기존 창을 확인해 주세요.",
+            APP_TITLE,
+            0x40,  # MB_OK | MB_ICONINFORMATION
+        )
+    except Exception:  # pragma: no cover
+        pass
 
 
 # --------------------------------------------------------------------------- port
@@ -308,6 +381,12 @@ def wait_for_health(port: int, timeout: float = 20.0) -> bool:
 
 def main() -> int:
     log_path = setup_desktop_logging()
+    mutex_handle, already_running = acquire_single_instance_lock()
+    if already_running:
+        logger.info("duplicate instance detected; activating existing window and exiting")
+        notify_already_running()
+        logging.shutdown()
+        return 0
     port = find_free_port(PREFERRED_PORT, HOST)
     log_startup_environment(port)
 
@@ -379,6 +458,7 @@ def main() -> int:
         logger.exception("desktop launcher failed")
         return 1
     finally:
+        release_single_instance_lock(mutex_handle)
         srv = state.get("server")
         thr = state.get("thread")
         if srv is not None:

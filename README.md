@@ -106,12 +106,18 @@ MRRDrafter/
   data/
     meddra.db             <-- [필수 권장] 사내 MedDRA 29.1 DB 파일을 여기에 복사
     cases/                <-- 작업 중인 임시 케이스 및 다운로드 문헌 저장 위치
+  templates/
+    mrr/                  <-- (선택) 사내 PV08B-V03 양식(.docx)을 여기에 복사
   logs/
     mrrdrafter.log        <-- 실행·오류 로그 자동 기록 (문제 발생 시 확인)
 ```
 
 - `data\meddra.db` 파일이 없어도 프로그램은 오류 없이 실행되며, 상단에 **`MedDRA DB 미적재`** 안내만 표시됩니다.
 - 파일을 복사한 뒤 프로그램을 다시 열거나 새로고침하면 상단이 **`MedDRA 29.1`** 로 바뀌고 이상사례·병력 코딩 시 오프라인 검색을 바로 사용할 수 있습니다.
+- **PV08B MRR 공식 양식(선택)**: 사내 양식은 보안상 배포본에 포함되지 않습니다. 양식이 없으면 기본 범용 양식으로 출력되며, 아래 방법 중 하나로 등록하면 공식 PV08B-V03 서식으로 출력됩니다.
+  - **앱에서 1회 업로드(권장)**: 5단계 MRR `.docx` 다운로드 위쪽의 **PV08B MRR 양식 설정** 막대에서 **PV08B 양식(.docx) 업로드**를 누릅니다. `data\mrr_template\`에 저장되며 "전체 삭제"를 해도 유지됩니다(**양식 교체** / **업로드 제거** 가능).
+  - **폴더에 직접 복사**: `MRRDrafter.exe` 옆 `templates\mrr\` 폴더에 `.docx`를 넣거나, `PV08B*.docx` 파일을 `MRRDrafter.exe`와 같은 폴더에 둡니다.
+  - 적용 우선순위: `.env`의 `CUSTOM_MRR_TEMPLATE_PATH` → 앱 업로드 → `templates\mrr\` → `.exe` 옆 `PV08B*.docx` → 기본 범용 양식.
 - 새 MedDRA 버전(ASCII `.asc` 원본)을 직접 적재해야 하는 관리자는 소스 폴더에서 아래 명령으로 `data\meddra.db`를 생성할 수 있습니다.
 
 ```bat

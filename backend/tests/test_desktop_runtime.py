@@ -281,3 +281,183 @@ def test_setup_desktop_logging_and_none_streams(frozen, monkeypatch):
                 root.removeHandler(h)
                 h.close()
         root.setLevel(saved_level)
+
+
+# ----------------------------------------------------------------- single instance lock
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows named mutex")
+def test_single_instance_lock_roundtrip():
+    name = f"Local\\MRRDrafter_Test_{socket.gethostname()}_{id(object())}"
+    h1, dup1 = dl.acquire_single_instance_lock(name)
+    assert dup1 is False and h1
+    try:
+        h2, dup2 = dl.acquire_single_instance_lock(name)
+        assert dup2 is True and h2 is None
+    finally:
+        dl.release_single_instance_lock(h1)
+    h3, dup3 = dl.acquire_single_instance_lock(name)
+    try:
+        assert dup3 is False and h3
+    finally:
+        dl.release_single_instance_lock(h3)
+
+
+def test_single_instance_non_windows_and_constants(monkeypatch):
+    assert dl.SINGLE_INSTANCE_MUTEX == "Local\\MRRDrafter_Desktop_SingleInstance_v02"
+    monkeypatch.setattr(dl.sys, "platform", "linux")
+    assert dl.acquire_single_instance_lock("x") == (None, False)
+    assert dl.focus_existing_window() is False
+    dl.release_single_instance_lock(None)  # no-op
+
+
+def test_main_exits_immediately_when_duplicate(monkeypatch, tmp_path):
+    called = {"notify": 0, "server": 0}
+    monkeypatch.setattr(dl, "setup_desktop_logging", lambda *a, **k: tmp_path / "x.log")
+    monkeypatch.setattr(dl, "acquire_single_instance_lock", lambda *a, **k: (None, True))
+    monkeypatch.setattr(dl, "notify_already_running", lambda: called.__setitem__("notify", 1))
+    monkeypatch.setattr(dl, "start_server", lambda *a, **k: called.__setitem__("server", 1))
+    monkeypatch.setattr(dl.logging, "shutdown", lambda: None)
+    assert dl.main() == 0
+    assert called == {"notify": 1, "server": 0}
+
+
+# ----------------------------------------------------------------- PV08B template resolution / API
+from app.config import get_settings  # noqa: E402
+from app.exporters.mrr import pv08b_renderer as pv  # noqa: E402
+
+
+def _make_pv08b_docx(path: Path, tables: int = 4, rows0: int = 17) -> Path:
+    from docx import Document
+
+    doc = Document()
+    for i in range(tables):
+        doc.add_table(rows=rows0 if i == 0 else 2, cols=3)
+    doc.save(str(path))
+    return path
+
+
+@pytest.fixture
+def tpl_env(tmp_path, monkeypatch):
+    """Isolated data dir + external root; no env override unless a test sets one."""
+    data = tmp_path / "data"
+    data.mkdir()
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    dev = tmp_path / "devrepo_templates"
+    dev.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data))
+    monkeypatch.setenv("CUSTOM_MRR_TEMPLATE_PATH", "")
+    monkeypatch.setattr(pv, "get_external_root", lambda: ext)
+    monkeypatch.setattr(pv, "get_templates_dir", lambda: dev)
+    get_settings.cache_clear()
+    yield data, ext, dev
+    get_settings.cache_clear()
+
+
+def test_template_resolution_priority_frozen(tpl_env, monkeypatch, tmp_path):
+    data, ext, dev = tpl_env
+    monkeypatch.setattr(pv, "is_frozen", lambda: True)
+    (dev / "mrr").mkdir(); _make_pv08b_docx(dev / "mrr" / "dev.docx")  # frozen mode must NOT use dev repo templates
+    assert pv.resolve_pv08b_template_info() == (None, "default_fallback")
+    assert pv.get_mrr_template_status() == {
+        "configured": False, "filename": None, "source": "default_fallback", "path": None,
+    }
+
+    sib = _make_pv08b_docx(ext / "PV08B-V03_x.docx")
+    assert pv.resolve_pv08b_template_info() == (sib, "exe_sibling")
+    (ext / "templates" / "mrr").mkdir(parents=True)
+    folder = _make_pv08b_docx(ext / "templates" / "mrr" / "a.docx")
+    assert pv.resolve_pv08b_template_info() == (folder, "external_folder")
+    (data / "mrr_template").mkdir()
+    up = _make_pv08b_docx(data / "mrr_template" / "u.docx")
+    assert pv.resolve_pv08b_template_info() == (up, "uploaded")
+    custom = _make_pv08b_docx(tmp_path / "custom.docx")
+    monkeypatch.setenv("CUSTOM_MRR_TEMPLATE_PATH", str(custom))
+    get_settings.cache_clear()
+    path, source = pv.resolve_pv08b_template_info()
+    assert source == "custom_env" and path == custom
+    st = pv.get_mrr_template_status()
+    assert st["configured"] and st["filename"] == "custom.docx" and st["path"] == str(custom)
+
+
+def test_template_resolution_dev_repo_only_when_not_frozen(tpl_env, monkeypatch):
+    _, ext, dev = tpl_env
+    monkeypatch.setattr(pv, "is_frozen", lambda: False)
+    sib = _make_pv08b_docx(ext / "PV08B-V03_x.docx")  # exe_sibling ignored in dev mode
+    assert pv.resolve_pv08b_template_info() == (None, "default_fallback")
+    (dev / "mrr").mkdir()
+    d = _make_pv08b_docx(dev / "mrr" / "d.docx")
+    assert pv.resolve_pv08b_template_info() == (d, "dev_repo")
+    assert sib.exists()
+
+
+@pytest.fixture
+def api_client(tpl_env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api import routes_cases, routes_export
+    from app.main import create_app
+    from app.storage.repository import CaseRepository
+
+    data, _, _ = tpl_env
+    repo = CaseRepository(data)
+    monkeypatch.setattr(routes_cases, "repo", repo)
+    monkeypatch.setattr(routes_export, "repo", repo)
+    return TestClient(create_app()), repo, data
+
+
+def test_mrr_template_api_validation_and_lifecycle(api_client, tmp_path):
+    client, repo, data = api_client
+    assert client.get("/api/settings/mrr-template").json()["source"] == "default_fallback"
+
+    r = client.post("/api/settings/mrr-template", files={"file": ("a.txt", b"x")})
+    assert r.status_code == 400
+    r = client.post("/api/settings/mrr-template", files={"file": ("a.docx", b"not a zip")})
+    assert r.status_code == 400
+    bad = _make_pv08b_docx(tmp_path / "bad.docx", tables=1, rows0=2)
+    r = client.post("/api/settings/mrr-template", files={"file": ("bad.docx", bad.read_bytes())})
+    assert r.status_code == 400 and "PV08B" in r.json()["detail"]
+    assert not list((data / "mrr_template").glob("*.docx")) if (data / "mrr_template").exists() else True
+
+    good = _make_pv08b_docx(tmp_path / "good.docx")
+    r = client.post(
+        "/api/settings/mrr-template", files={"file": ("..\\..\\evil/PV08B good.docx", good.read_bytes())}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["configured"] and body["source"] == "uploaded" and body["filename"] == "PV08B good.docx"
+    assert Path(body["path"]).parent == data / "mrr_template"
+
+    # replacing clears the previous file
+    r = client.post("/api/settings/mrr-template", files={"file": ("second.docx", good.read_bytes())})
+    assert [p.name for p in (data / "mrr_template").glob("*.docx")] == ["second.docx"]
+
+    # survives "전체 삭제"
+    assert client.delete("/api/cases").status_code == 200
+    assert client.get("/api/settings/mrr-template").json()["filename"] == "second.docx"
+
+    r = client.delete("/api/settings/mrr-template")
+    assert r.status_code == 200 and r.json()["source"] == "default_fallback"
+    assert not list((data / "mrr_template").glob("*.docx"))
+
+
+@pytest.mark.asyncio
+async def test_mrr_export_falls_back_to_default_without_template(api_client):
+    from app.services.extractor import extract_case_from_pdf
+    from app.services.llm.mock_provider import MockLLMProvider
+    from app.services.sample_generator import SAMPLE_PDF_FILENAME, generate_sample_sae_pdf
+
+    client, repo, data = api_client
+    case = await extract_case_from_pdf(
+        generate_sample_sae_pdf(), SAMPLE_PDF_FILENAME, MockLLMProvider(), is_sample_mode=True
+    )
+    repo.save(case)
+    r = client.get(f"/api/cases/{case.case_id}/export/mrr-docx")
+    assert r.status_code == 200 and r.content.startswith(b"PK")
+    assert pv.get_mrr_template_status()["configured"] is False
+    # A non-PV08B-shaped template on disk must also degrade gracefully (no 500)
+    from app.runtime_paths import get_uploaded_mrr_template_dir
+
+    folder = get_uploaded_mrr_template_dir(data)
+    folder.mkdir(parents=True, exist_ok=True)
+    _make_pv08b_docx(folder / "odd.docx", tables=1, rows0=2)
+    assert client.get(f"/api/cases/{case.case_id}/export/mrr-docx").status_code == 200

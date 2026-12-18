@@ -6,6 +6,7 @@ import type {
   ExportValidationResult,
   MedDRAHierarchyResponse,
   MedDRASearchResponse,
+  MrrTemplateStatus,
   MedDRAStatusResponse,
   NarrativeReadinessResponse,
   SystemStatus,
@@ -67,6 +68,23 @@ export const api = {
     const qs = version ? `?version=${encodeURIComponent(version)}` : '';
     const resp = await fetch(`${API_BASE}/api/meddra/hierarchy/${encodeURIComponent(ptCode)}${qs}`);
     return handleResponse<MedDRAHierarchyResponse>(resp);
+  },
+
+  async getMrrTemplateStatus(): Promise<MrrTemplateStatus> {
+    const resp = await fetch(`${API_BASE}/api/settings/mrr-template`);
+    return handleResponse<MrrTemplateStatus>(resp);
+  },
+
+  async uploadMrrTemplate(file: File): Promise<MrrTemplateStatus> {
+    const form = new FormData();
+    form.append('file', file);
+    const resp = await fetch(`${API_BASE}/api/settings/mrr-template`, { method: 'POST', body: form });
+    return handleResponse<MrrTemplateStatus>(resp);
+  },
+
+  async deleteMrrTemplate(): Promise<MrrTemplateStatus> {
+    const resp = await fetch(`${API_BASE}/api/settings/mrr-template`, { method: 'DELETE' });
+    return handleResponse<MrrTemplateStatus>(resp);
   },
 
   async getAISettings(): Promise<AISettingsResponse> {

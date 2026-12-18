@@ -25,7 +25,12 @@ from docx.shared import Pt
 from lxml import etree
 
 from app.config import get_settings
-from app.runtime_paths import get_external_root, get_templates_dir
+from app.runtime_paths import (
+    get_external_root,
+    get_templates_dir,
+    get_uploaded_mrr_template_dir,
+    is_frozen,
+)
 from app.exporters.mrr.docxtpl_renderer import DocxTplMRRRenderer
 from app.exporters.mrr.view_model import build_mrr_view_model
 from app.schemas.case import CaseRecord
@@ -58,21 +63,66 @@ CAUSALITY_KO_LABELS = {
 }
 
 
-def find_pv08b_base_template() -> Optional[Path]:
-    """Locate the official PV08B-V03 base template .docx file."""
+def _first_docx(folder: Path, pattern: str = "*.docx") -> Optional[Path]:
+    try:
+        if folder.is_dir():
+            for cand in sorted(folder.glob(pattern)):
+                if cand.is_file() and not cand.name.startswith("~$"):
+                    return cand
+    except OSError:
+        pass
+    return None
+
+
+def resolve_pv08b_template_info() -> tuple[Optional[Path], str]:
+    """Return ``(path, source)`` using a deterministic priority.
+
+    1. ``custom_env``       - CUSTOM_MRR_TEMPLATE_PATH
+    2. ``uploaded``         - <data_dir>/mrr_template/*.docx (uploaded via the UI)
+    3. ``external_folder``  - <external_root>/templates/mrr/*.docx
+    4. ``exe_sibling``      - <external_root>/PV08B*.docx (frozen mode only)
+    5. ``dev_repo``         - <repo>/templates/mrr/*.docx (non-frozen dev mode only)
+    Otherwise ``(None, "default_fallback")`` -> generic default template.
+    """
     cfg = get_settings()
     custom = cfg.resolved_custom_mrr_template_path
     if custom is not None and custom.exists():
-        return custom
+        return custom, "custom_env"
 
-    # External override beside the .exe (frozen) / repo root (dev) first, then the bundled copy.
-    for base in (get_external_root() / "templates", get_templates_dir()):
-        mrr_dir = base / "mrr"
-        if mrr_dir.exists():
-            candidates = sorted(mrr_dir.glob("*.docx"))
-            if candidates:
-                return candidates[0]
-    return None
+    uploaded = _first_docx(get_uploaded_mrr_template_dir(cfg.resolved_data_dir))
+    if uploaded is not None:
+        return uploaded, "uploaded"
+
+    ext_root = get_external_root()
+    external = _first_docx(ext_root / "templates" / "mrr")
+    if external is not None:
+        return external, "external_folder"
+
+    if is_frozen():
+        sibling = _first_docx(ext_root, "PV08B*.docx")
+        if sibling is not None:
+            return sibling, "exe_sibling"
+    else:
+        dev = _first_docx(get_templates_dir() / "mrr")
+        if dev is not None:
+            return dev, "dev_repo"
+
+    return None, "default_fallback"
+
+
+def find_pv08b_base_template() -> Optional[Path]:
+    """Locate the PV08B-V03 base template .docx (None -> generic default template is used)."""
+    return resolve_pv08b_template_info()[0]
+
+
+def get_mrr_template_status() -> dict:
+    path, source = resolve_pv08b_template_info()
+    return {
+        "configured": path is not None,
+        "filename": path.name if path else None,
+        "source": source,
+        "path": str(path) if path else None,
+    }
 
 
 def _apply_run_rfonts(run, ascii_font: str, east_asia_font: str) -> None:
@@ -272,7 +322,15 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     if not base_path or not base_path.exists():
         return DocxTplMRRRenderer().render(build_mrr_view_model(case))
 
-    doc = Document(str(base_path))
+    try:
+        doc = Document(str(base_path))
+        shape_ok = len(doc.tables) >= 3 and len(doc.tables[0].rows) >= 17 and len(doc.tables[2].rows) >= 7
+    except Exception:
+        shape_ok = False
+    if not shape_ok:  # unreadable / non-PV08B-shaped template -> generic default (never 500)
+        from app.exporters.mrr.template_builder import ensure_default_mrr_template
+
+        return DocxTplMRRRenderer(ensure_default_mrr_template()).render(build_mrr_view_model(case))
     e2b = case.e2b
     sr = e2b.safety_report
     st = e2b.study
@@ -647,12 +705,15 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
     _set_paragraph_lines(t0.rows[16].cells[1], eval_lines)
 
     # 4. BODY TABLE 1 — Prepared by (CSA)
+    #    Two layouts exist: legacy 5-table (separate Prepared / CSM / Head tables) and
+    #    4-table (Prepared + Reviewed combined in table 1, Head of Development in table 3).
     sec_b = ma.section_b_review
-    if len(doc.tables) > 1:
+    combined_sign_layout = len(doc.tables) == 4 and len(doc.tables[1].rows) >= 5
+    if len(doc.tables) > 1 and doc.tables[1].rows:
         t1 = doc.tables[1]
         prep_name = case.review_metadata.reviewer_name or sec_b.prepared_by_name
         _set_cell_simple_text(t1.rows[0].cells[0], f"Prepared by\n{prep_name}")
-        if case.review_metadata.reviewed_at:
+        if case.review_metadata.reviewed_at and len(t1.rows[0].cells) > 4:
             _set_cell_simple_text(t1.rows[0].cells[4], _fmt_slash_date(case.review_metadata.reviewed_at[:10]))
 
     # 5. BODY TABLE 2 — Section B. Medical Review
@@ -708,11 +769,21 @@ def render_pv08b_mrr_docx(case: CaseRecord, template_path: Optional[Path] = None
                 sec_b.comments or case.review_metadata.reviewer_notes or "",
             )
 
-    # 6. BODY TABLES 3 & 4 — Reviewed and approved by (CSM / Head of CDG)
-    if len(doc.tables) > 3 and sec_b.reviewed_by_csm:
-        _set_cell_simple_text(doc.tables[3].rows[0].cells[0], sec_b.reviewed_by_csm)
-    if len(doc.tables) > 4 and sec_b.approved_by_head:
-        _set_cell_simple_text(doc.tables[4].rows[0].cells[0], sec_b.approved_by_head)
+    # 6. Reviewed by (CSM) / Approved by (Head)
+    if combined_sign_layout:
+        if sec_b.reviewed_by_csm and len(doc.tables[1].rows) > 2:
+            _set_cell_simple_text(doc.tables[1].rows[2].cells[0], f"Reviewed by\n{sec_b.reviewed_by_csm}")
+        if sec_b.approved_by_head and doc.tables[3].rows:
+            head_cell = doc.tables[3].rows[0].cells[0]
+            label = head_cell.text.strip()
+            _set_cell_simple_text(
+                head_cell, f"{sec_b.approved_by_head} {label}".strip() if label else sec_b.approved_by_head
+            )
+    else:
+        if len(doc.tables) > 3 and sec_b.reviewed_by_csm:
+            _set_cell_simple_text(doc.tables[3].rows[0].cells[0], sec_b.reviewed_by_csm)
+        if len(doc.tables) > 4 and sec_b.approved_by_head:
+            _set_cell_simple_text(doc.tables[4].rows[0].cells[0], sec_b.approved_by_head)
 
     buf = BytesIO()
     doc.save(buf)

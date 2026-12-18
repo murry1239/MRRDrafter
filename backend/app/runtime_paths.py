@@ -51,6 +51,10 @@ def get_templates_dir() -> Path:
     return get_bundle_root() / "templates"
 
 
+def get_uploaded_mrr_template_dir(data_dir: Path) -> Path:
+    return Path(data_dir) / "mrr_template"
+
+
 def get_profiles_dir() -> Path:
     return get_backend_root() / "app" / "profiles"
 

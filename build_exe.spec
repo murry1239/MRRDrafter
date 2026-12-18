@@ -13,7 +13,6 @@ ROOT = os.path.abspath(SPECPATH)
 datas = [
     (os.path.join(ROOT, 'backend', 'static'), 'backend/static'),
     (os.path.join(ROOT, 'backend', 'assets'), 'backend/assets'),
-    (os.path.join(ROOT, 'templates'), 'templates'),
     (os.path.join(ROOT, 'backend', 'app', 'profiles'), 'backend/app/profiles'),
     (os.path.join(ROOT, 'backend', 'app', 'exporters', 'mrr', 'templates'),
      'backend/app/exporters/mrr/templates'),

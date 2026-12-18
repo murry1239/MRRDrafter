@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.config import get_settings
@@ -280,3 +280,76 @@ async def get_egress_audit_logs(limit: int = 30) -> dict:
         "allowed_llm_tasks": sorted(ALLOWED_LLM_TASKS),
         "logs": read_egress_logs(limit=limit),
     }
+
+
+# --------------------------------------------------------------------------- PV08B MRR template
+MAX_MRR_TEMPLATE_BYTES = 20 * 1024 * 1024
+
+
+def _sanitize_template_filename(raw: str) -> str:
+    import re
+    from pathlib import PurePosixPath
+
+    name = PurePosixPath((raw or "").replace("\\", "/")).name
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).strip(" .")
+    stem = name[:-5] if name.lower().endswith(".docx") else name
+    stem = stem.strip(" .")[:120] or "PV08B_template"
+    return f"{stem}.docx"
+
+
+def _clear_uploaded_mrr_templates(folder) -> None:
+    if folder.is_dir():
+        for old in folder.glob("*.docx"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+
+@router.get("/mrr-template")
+async def get_mrr_template() -> dict:
+    from app.exporters.mrr.pv08b_renderer import get_mrr_template_status
+
+    return get_mrr_template_status()
+
+
+@router.post("/mrr-template")
+async def upload_mrr_template(file: UploadFile = File(...)) -> dict:
+    from io import BytesIO
+
+    from docx import Document
+
+    from app.exporters.mrr.pv08b_renderer import get_mrr_template_status
+    from app.runtime_paths import get_uploaded_mrr_template_dir
+
+    if not file.filename or not file.filename.lower().endswith(".docx"):
+        raise HTTPException(status_code=400, detail="Word 문서(.docx) 파일만 업로드할 수 있습니다.")
+    content = await file.read(MAX_MRR_TEMPLATE_BYTES + 1)
+    if len(content) > MAX_MRR_TEMPLATE_BYTES:
+        raise HTTPException(status_code=400, detail="파일 크기가 20MB를 초과합니다.")
+    if not content.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=400, detail="올바른 .docx(ZIP) 형식의 파일이 아닙니다.")
+    try:
+        doc = Document(BytesIO(content))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Word 문서를 열 수 없습니다. 파일이 손상되었는지 확인해 주세요.")
+    if not (len(doc.tables) >= 3 and len(doc.tables[0].rows) >= 17):
+        raise HTTPException(
+            status_code=400,
+            detail="PV08B-V03 양식 구조와 일치하지 않습니다. (표 3개 이상, 첫 번째 표 17행 이상 필요) 사내 PV08B 양식 파일을 선택해 주세요.",
+        )
+
+    folder = get_uploaded_mrr_template_dir(get_settings().resolved_data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    _clear_uploaded_mrr_templates(folder)
+    (folder / _sanitize_template_filename(file.filename)).write_bytes(content)
+    return get_mrr_template_status()
+
+
+@router.delete("/mrr-template")
+async def delete_mrr_template() -> dict:
+    from app.exporters.mrr.pv08b_renderer import get_mrr_template_status
+    from app.runtime_paths import get_uploaded_mrr_template_dir
+
+    _clear_uploaded_mrr_templates(get_uploaded_mrr_template_dir(get_settings().resolved_data_dir))
+    return get_mrr_template_status()
