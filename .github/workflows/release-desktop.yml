@@ -1,0 +1,107 @@
+name: Release Windows Desktop (.exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리스 태그명 (예: v0.2.0-desktop)"
+        required: true
+        default: "v0.2.0-desktop"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install desktop build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-desktop.txt
+
+      - name: Verify required static & icon assets
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "backend/static/index.html")) { throw "Missing backend/static/index.html" }
+          if (-not (Test-Path "backend/assets/mrrdrafter.ico")) { throw "Missing backend/assets/mrrdrafter.ico" }
+
+      - name: Build MRRDrafter.exe (PyInstaller --onedir --noconsole)
+        shell: pwsh
+        run: |
+          pyinstaller --clean --noconfirm build_exe.spec
+
+      - name: Prepare clean distribution folder and zip (MRRDrafter-win64.zip)
+        shell: pwsh
+        run: |
+          python -c @"
+          import shutil, zipfile
+          from pathlib import Path
+
+          dist = Path("dist/MRRDrafter")
+          assert (dist / "MRRDrafter.exe").is_file(), "MRRDrafter.exe missing"
+          shutil.copy2(".env.example", dist / ".env.example")
+
+          # Safety check: ensure zero secrets / licensed DB / test files
+          for p in dist.rglob("*"):
+              name = p.name.lower()
+              assert name != ".env", f"Forbidden .env in dist: {p}"
+              assert not name.startswith("meddra") or not name.endswith(".db"), f"Forbidden meddra.db: {p}"
+              assert "eval_samples" not in p.parts, f"Forbidden eval_samples: {p}"
+
+          out_zip = Path("MRRDrafter-win64.zip")
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for p in sorted(dist.rglob("*")):
+                  if p.is_file():
+                      arc = Path("MRRDrafter") / p.relative_to(dist)
+                      zf.write(p, arc.as_posix())
+              # Explicitly include empty user-writable directories
+              for empty_dir in ("MRRDrafter/data/", "MRRDrafter/logs/"):
+                  zf.writestr(empty_dir, b"")
+          print(f"Created {out_zip} ({out_zip.stat().st_size / (1024*1024):.1f} MB)")
+          "@
+
+      - name: Determine release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: MRRDrafter ${{ steps.meta.outputs.tag }} (Windows 단독 앱)
+          draft: false
+          prerelease: false
+          files: |
+            MRRDrafter-win64.zip
+          body: |
+            ## MRRDrafter Windows 단독 데스크톱 배포판 (`.exe`)
+
+            검은 CMD 창과 웹 브라우저 없이 **일반 Windows 앱 창(`MRRDrafter.exe`)**으로 바로 실행되는 배포본입니다. (Python · Git · Node.js 설치 불필요)
+
+            ### 설치 및 실행 방법
+            1. 아래 **`MRRDrafter-win64.zip`** 을 내려받아 `C:\MRRDrafter` 등 짧은 영문 경로에 압축 해제합니다.
+            2. `.env.example`을 복사해 `.env`로 이름을 바꾸고 API 키 등을 입력합니다(또는 앱 실행 후 상단 **문헌검색기 AI 설정**에서 입력).
+            3. 사내 MedDRA 29.1 DB 파일(`meddra.db`)을 `MRRDrafter\data\meddra.db`에 복사합니다.
+            4. **`MRRDrafter.exe`** 를 더블클릭해 실행합니다.
+
+            > 보안상 `.env`와 유료 라이선스 `meddra.db`는 배포 ZIP에 포함되어 있지 않습니다.

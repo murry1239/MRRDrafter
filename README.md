@@ -1,6 +1,8 @@
 # MRRDrafter 0.2 — Windows 단독 데스크톱 앱 (`feat/desktop-exe`)
 
-[![feat/desktop-exe ZIP 다운로드](https://img.shields.io/badge/Download-feat%2Fdesktop--exe%20ZIP-2563eb?style=for-the-badge&logo=github)](https://github.com/murry1239/MRRDrafter/archive/refs/heads/feat/desktop-exe.zip)
+[![Windows 단독 앱(.exe) 다운로드](https://img.shields.io/badge/Download-Windows%20단독%20앱%20(.exe%20ZIP)-16a34a?style=for-the-badge&logo=windows)](https://github.com/murry1239/MRRDrafter/releases/latest/download/MRRDrafter-win64.zip)
+[![GitHub Releases](https://img.shields.io/badge/GitHub-Releases%20목록%20보기-2563eb?style=for-the-badge&logo=github)](https://github.com/murry1239/MRRDrafter/releases/latest)
+[![소스 ZIP 다운로드](https://img.shields.io/badge/Source-feat%2Fdesktop--exe%20ZIP-475569?style=for-the-badge&logo=github)](https://github.com/murry1239/MRRDrafter/archive/refs/heads/feat/desktop-exe.zip)
 
 **MRRDrafter 0.2 (`feat/desktop-exe` 브랜치)**는 검은 명령 프롬프트(CMD) 창과 웹 브라우저 없이 **일반 Windows 프로그램 창(`MRRDrafter.exe`, Edge WebView2 기반)**으로 바로 실행되는 배포 전용 버전입니다.
 
@@ -14,7 +16,7 @@ CDMS SAE 보고서(**PDF 기본** · **다건 Excel 지원**)를 **100% 로컬 Z
 
 | 대상 사용자 | 다운로드 / 획득 방법 | 사전 설치 필요 여부 |
 |---|---|---|
-| **일반 사용자 (배포판 `.exe` 전달받은 경우)** | 사내 배포 폴더 또는 GitHub Releases에서 **`MRRDrafter` 배포 폴더(`.exe` 포함)** 내려받기 | **없음** (Python · Git · Node.js 불필요) |
+| **일반 사용자 (Windows 단독 `.exe` 바로 실행)** | [**GitHub Releases 최신 배포판 다운로드 (`MRRDrafter-win64.zip`)**](https://github.com/murry1239/MRRDrafter/releases/latest/download/MRRDrafter-win64.zip) · ([전체 릴리스 페이지](https://github.com/murry1239/MRRDrafter/releases/latest)) | **없음** (Python · Git · Node.js 불필요) |
 | **직접 `.exe` 빌드하려는 담당자 (ZIP)** | [feat/desktop-exe 브랜치 ZIP 내려받기 (MRRDrafter-feat-desktop-exe.zip)](https://github.com/murry1239/MRRDrafter/archive/refs/heads/feat/desktop-exe.zip) | **Python 3.11 이상** ([공식 다운로드](https://www.python.org/downloads/windows/)) |
 | **Git으로 브랜치 내려받기** | `git clone -b feat/desktop-exe https://github.com/murry1239/MRRDrafter.git` | **Python 3.11 이상** + Git |
 
@@ -22,9 +24,9 @@ CDMS SAE 보고서(**PDF 기본** · **다건 Excel 지원**)를 **100% 로컬 Z
 
 ## 2. 설치 및 실행 방법
 
-### 방법 A. 빌드된 배포 폴더(`MRRDrafter.exe`)를 전달받은 일반 사용자
+### 방법 A. 빌드된 배포 폴더(`MRRDrafter.exe`)를 내려받은 일반 사용자
 
-1. 전달받은 `MRRDrafter` 폴더를 **한글과 공백이 없는 짧은 영문 경로**에 압축 해제합니다.
+1. [**GitHub Releases 최신 배포판 (`MRRDrafter-win64.zip`)**](https://github.com/murry1239/MRRDrafter/releases/latest/download/MRRDrafter-win64.zip)을 내려받아 **한글과 공백이 없는 짧은 영문 경로**에 압축 해제합니다.
    - 권장: `C:\MRRDrafter` 또는 `D:\MRRDrafter`
    - 피할 경로: `바탕화면`, `OneDrive` 동기화 폴더, `C:\Program Files\`
 2. 아래 **3. `.env` 설정**과 **4. `meddra.db` 복사**를 완료합니다.
